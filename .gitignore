@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+build/
+.next/
+.venv/
+__pycache__/
+.DS_Store
+*.log
