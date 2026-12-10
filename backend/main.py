@@ -1,3 +1,8 @@
+from datetime import datetime, timezone
+from uuid import uuid4
+import json
+import re
+from pathlib import Path
 
 # SmartAssist AI
 # Control-channel identification and first diagnostic workflow
@@ -167,13 +172,24 @@ def get_voice_control_action(app_control_works, account_type,
 
 
 
+
 def run_voice_diagnostic(assistant):
-    """Ask diagnostic questions for Alexa or Google Home."""
+    """Run voice diagnostics and generate a support handoff."""
+
+    assistant = assistant.strip().lower()
+
+    issue_type = (
+        "Alexa voice control"
+        if assistant == "alexa"
+        else "Google Home voice control"
+    )
 
     print("\n--- VOICE CONTROL DIAGNOSTICS ---")
     print(f"Selected assistant: {assistant.title()}")
 
-    # Question 1: Does app control work?
+    diagnostic_answers = {}
+
+    # Question 1: App control
     print("\nQ1. Does the device work in the Sternet Smart app?")
     print("1. Yes")
     print("2. No")
@@ -181,91 +197,100 @@ def run_voice_diagnostic(assistant):
 
     app_choice = input("Enter choice (1-3): ").strip()
 
-    if app_choice not in ("1", "2", "3"):
-        print("Invalid choice. Please restart the program.")
-        return
-
-    app_control = {
+    app_options = {
         "1": True,
         "2": False,
         "3": None
-    }[app_choice]
+    }
 
-    # Do not continue voice troubleshooting if app control
-    # is also failing or its status is unclear.
+    if app_choice not in app_options:
+        print("Invalid selection. Please restart the program.")
+        return
+
+    app_control = app_options[app_choice]
+
+    diagnostic_answers["app_control_works"] = (
+        "Yes" if app_control is True
+        else "No" if app_control is False
+        else "Not sure"
+    )
+
     if app_control is not True:
+
         response = get_voice_control_action(
             app_control,
             "unknown",
             "Unknown / Not visible",
             assistant
         )
-        print("\nRECOMMENDED NEXT ACTION")
-        print("-" * 50)
-        print(response)
-        print("-" * 50)
-        return
 
-    # Question 2: Account eligibility
-    print("\nQ2. What type of Sternet Smart account do you use?")
-    print("1. Registered account")
-    print("2. Guest login")
-    print("3. Not sure")
+    else:
+        # Question 2: Account eligibility
+        print("\nQ2. What type of Sternet Smart account do you use?")
+        print("1. Registered account")
+        print("2. Guest login")
+        print("3. Not sure")
 
-    account_choice = input("Enter choice (1-3): ").strip()
+        account_choice = input("Enter choice (1-3): ").strip()
 
-    account_types = {
-        "1": "registered",
-        "2": "guest",
-        "3": "unknown"
-    }
+        account_options = {
+            "1": "registered",
+            "2": "guest",
+            "3": "unknown"
+        }
 
-    account_type = account_types.get(account_choice)
+        account_type = account_options.get(account_choice)
 
-    if account_type is None:
-        print("Invalid choice. Please restart the program.")
-        return
+        if account_type is None:
+            print("Invalid selection. Please restart the program.")
+            return
 
-    # Account eligibility must be established before
-    # continuing with cloud and provider troubleshooting.
-    if account_type != "registered":
-        response = get_voice_control_action(
-            True,
-            account_type,
-            "Unknown / Not visible",
-            assistant
-        )
-        print("\nRECOMMENDED NEXT ACTION")
-        print("-" * 50)
-        print(response)
-        print("-" * 50)
-        return
+        diagnostic_answers["account_type"] = account_type
 
-    # Question 3: Capture exact customer-reported cloud status
-    print("\nQ3. What cloud status does the Sternet Smart app show?")
+        if account_type != "registered":
 
-    for number, status in CLOUD_STATUS_OPTIONS.items():
-        print(f"{number}. {status}")
+            response = get_voice_control_action(
+                True,
+                account_type,
+                "Unknown / Not visible",
+                assistant
+            )
 
-    cloud_choice = input("Enter choice (1-5): ").strip()
+        else:
+            # Question 3: Exact cloud status
+            print("\nQ3. What cloud status does the Sternet Smart app show?")
 
-    cloud_status = CLOUD_STATUS_OPTIONS.get(cloud_choice)
+            for number, status in CLOUD_STATUS_OPTIONS.items():
+                print(f"{number}. {status}")
 
-    if cloud_status is None:
-        print("Invalid choice. Please restart the program.")
-        return
+            cloud_choice = input("Enter choice (1-5): ").strip()
 
-    response = get_voice_control_action(
-        app_control,
-        account_type,
-        cloud_status,
-        assistant
-    )
+            cloud_status = CLOUD_STATUS_OPTIONS.get(cloud_choice)
+
+            if cloud_status is None:
+                print("Invalid selection. Please restart the program.")
+                return
+
+            diagnostic_answers["cloud_status"] = cloud_status
+
+            response = get_voice_control_action(
+                app_control,
+                account_type,
+                cloud_status,
+                assistant
+            )
 
     print("\nRECOMMENDED NEXT ACTION")
     print("-" * 50)
     print(response)
     print("-" * 50)
+
+    # Generate support summary for both providers.
+    run_support_handoff(
+        issue_type,
+        diagnostic_answers,
+        response
+    )
 
 
 def get_app_control_action(affected_devices, wifi_24ghz, cloud_status):
@@ -399,6 +424,116 @@ def get_app_control_action(affected_devices, wifi_24ghz, cloud_status):
     return "The diagnostic condition is not recognized. Escalate to support."
 
 
+def get_remote_control_action(
+    home_control_works,
+    away_control_works,
+    cloud_status
+):
+    """
+    Diagnose cloud-based remote-control complaints.
+
+    home_control_works: yes / no / unknown
+    away_control_works: yes / no / unknown
+    cloud_status: exact customer-reported cloud status
+    """
+
+    home_control_works = home_control_works.strip().lower()
+    away_control_works = away_control_works.strip().lower()
+
+    if home_control_works not in ("yes", "no", "unknown"):
+        return "Clarify whether the device works inside the home."
+
+    if home_control_works == "no":
+        return (
+            "The device also fails when the customer is at home.\n"
+            "This is not yet an away-from-home-only issue.\n"
+            "Diagnose the Sternet Smart app/device-control path first.\n"
+            "Do not assume cloud remote control is the root cause."
+        )
+
+    if home_control_works == "unknown":
+        return (
+            "Confirm whether the device can be controlled "
+            "while the customer is on the same home Wi-Fi."
+        )
+
+    if away_control_works not in ("yes", "no", "unknown"):
+        return "Clarify whether control works when the customer is away."
+
+    if away_control_works == "yes":
+        return (
+            "Away-from-home control currently works.\n"
+            "The reported problem is not reproduced in this check.\n"
+            "Ask whether the issue is intermittent and when it last occurred.\n"
+            "Do not recommend a reset."
+        )
+
+    if away_control_works == "unknown":
+        return (
+            "Away-from-home behavior has not been confirmed.\n"
+            "Ask the customer to test control while the phone "
+            "is not connected to the home Wi-Fi.\n"
+            "Do not recommend a reset yet."
+        )
+
+    valid_statuses = set(CLOUD_STATUS_OPTIONS.values())
+
+    if cloud_status not in valid_statuses:
+        return (
+            "Cloud status is unknown or unavailable.\n"
+            "Ask the customer to report the exact status displayed "
+            "in the Sternet Smart app.\n"
+            "Escalate if it remains unclear."
+        )
+
+    if cloud_status == "Disconnected / Offline (Cloud Unreachable)":
+        return (
+            "The app reports that cloud connectivity is unreachable.\n"
+            "Home control works, but away-from-home control fails.\n"
+            "Next: Investigate the device connection to the "
+            "2.4 GHz home Wi-Fi and its cloud path.\n"
+            "Do not assume general internet access proves "
+            "this device is cloud-connected.\n"
+            "Do not reset the device yet."
+        )
+
+    elif cloud_status == "Local / LAN Only":
+        return (
+            "The app reports Local / LAN Only.\n"
+            "Local control works, but cloud connectivity is not confirmed.\n"
+            "Next: Record the in-home and away-from-home behavior "
+            "and escalate for further cloud investigation.\n"
+            "Do not assume a confirmed root cause."
+        )
+
+    elif cloud_status == "Reconnecting / Queued":
+        return (
+            "The app reports that the device is reconnecting.\n"
+            "Next: Wait briefly, refresh the status and ask the "
+            "customer to test away-from-home control again.\n"
+            "Do not immediately reset the device."
+        )
+
+    elif cloud_status == "Connected / Online":
+        return (
+            "The app reports Connected / Online, but "
+            "away-from-home control still fails.\n"
+            "Next: Confirm the phone is not connected to the "
+            "home Wi-Fi during the test and retry once.\n"
+            "If the issue persists, escalate for investigation "
+            "of the remote-control path.\n"
+            "Do not assume the cloud status proves remote control works."
+        )
+
+    else:
+        return (
+            "The cloud status is unknown or unavailable.\n"
+            "Ask the customer to report the exact status displayed "
+            "in the Sternet Smart app.\n"
+            "Escalate if it remains unclear."
+        )
+
+
 def run_app_control_diagnostic():
     """Guide a customer through disabled device-card diagnostics."""
 
@@ -459,12 +594,549 @@ def run_app_control_diagnostic():
         cloud_status
     )
 
+    
     print("\nRECOMMENDED NEXT ACTION")
     print("-" * 50)
     print(response)
     print("-" * 50)
 
+    # Store the diagnostic answers for support.
+    diagnostic_answers = {
+        "affected_devices": affected_devices,
+        "2.4GHz_home_wifi": wifi_status,
+        "customer_reported_cloud_status": cloud_status
+    }
 
+    # Ask whether the issue was resolved.
+    run_support_handoff(
+        "Sternet Smart app control / disabled device card",
+        diagnostic_answers,
+        response
+    )
+
+
+
+
+def run_remote_control_diagnostic():
+    """Run remote-control diagnostics and generate a support summary."""
+
+    print("\n--- CLOUD REMOTE CONTROL DIAGNOSTICS ---")
+
+    diagnostic_answers = {}
+
+    # Question 1: In-home control
+    print("\nQ1. Can you control the light while connected to home Wi-Fi?")
+    print("1. Yes")
+    print("2. No")
+    print("3. Not sure")
+
+    home_choice = input("Enter choice (1-3): ").strip()
+
+    home_options = {
+        "1": "yes",
+        "2": "no",
+        "3": "unknown"
+    }
+
+    home_status = home_options.get(home_choice)
+
+    if home_status is None:
+        print("Invalid selection. Please restart the program.")
+        return
+
+    diagnostic_answers["in_home_control"] = home_status
+
+    # If home control also fails, diagnose that path first.
+    if home_status != "yes":
+
+        response = get_remote_control_action(
+            home_status,
+            "unknown",
+            "Unknown / Not visible"
+        )
+
+    else:
+        # Question 2: Away-from-home control
+        print("\nQ2. Can you control the light when away from home?")
+        print("1. Yes")
+        print("2. No")
+        print("3. Not sure")
+
+        away_choice = input("Enter choice (1-3): ").strip()
+
+        away_options = {
+            "1": "yes",
+            "2": "no",
+            "3": "unknown"
+        }
+
+        away_status = away_options.get(away_choice)
+
+        if away_status is None:
+            print("Invalid selection. Please restart the program.")
+            return
+
+        diagnostic_answers["away_from_home_control"] = away_status
+
+        if away_status != "no":
+
+            response = get_remote_control_action(
+                home_status,
+                away_status,
+                "Unknown / Not visible"
+            )
+
+        else:
+            # Question 3: Exact customer-reported cloud status
+            print("\nQ3. What cloud status does the Sternet Smart app show?")
+
+            for number, status in CLOUD_STATUS_OPTIONS.items():
+                print(f"{number}. {status}")
+
+            cloud_choice = input("Enter choice (1-5): ").strip()
+
+            cloud_status = CLOUD_STATUS_OPTIONS.get(cloud_choice)
+
+            if cloud_status is None:
+                print("Invalid selection. Please restart the program.")
+                return
+
+            diagnostic_answers["cloud_status"] = cloud_status
+
+            response = get_remote_control_action(
+                home_status,
+                away_status,
+                cloud_status
+            )
+
+    print("\nRECOMMENDED NEXT ACTION")
+    print("-" * 50)
+    print(response)
+    print("-" * 50)
+
+    # Generate the support handoff.
+    run_support_handoff(
+        "Cloud remote control from outside the home",
+        diagnostic_answers,
+        response
+    )
+
+
+
+def get_pairing_action(
+    wifi_24ghz,
+    wifi_secured,
+    hotspot_visible,
+    phone_connected_to_hotspot
+):
+    """
+    Determine the next action during device pairing.
+
+    All inputs: yes / no / unknown
+    """
+
+    wifi_24ghz = wifi_24ghz.strip().lower()
+    wifi_secured = wifi_secured.strip().lower()
+    hotspot_visible = hotspot_visible.strip().lower()
+    phone_connected_to_hotspot = (
+        phone_connected_to_hotspot.strip().lower()
+    )
+
+    answers = (
+        wifi_24ghz,
+        wifi_secured,
+        hotspot_visible,
+        phone_connected_to_hotspot
+    )
+
+    if any(answer not in ("yes", "no", "unknown") for answer in answers):
+        return "One or more pairing answers are invalid. Please clarify."
+
+    # Step 1: Confirm the customer's home Wi-Fi band.
+    if wifi_24ghz == "no":
+        return (
+            "A suitable 2.4 GHz home Wi-Fi network is not confirmed.\n"
+            "The product requires 2.4 GHz Wi-Fi for pairing and "
+            "full capabilities.\n"
+            "ST_Smart is only the temporary device hotspot; "
+            "it is not a replacement for the home Wi-Fi network."
+        )
+
+    if wifi_24ghz == "unknown":
+        return (
+            "The home Wi-Fi band is unknown.\n"
+            "Ask the customer to confirm that a 2.4 GHz home "
+            "Wi-Fi network is available before continuing."
+        )
+
+    # Step 2: Confirm home Wi-Fi security.
+    if wifi_secured == "no":
+        return (
+            "The supplied general pairing guide specifies a secured "
+            "WPA/WPA2 home Wi-Fi network and says open networks "
+            "are not supported.\n"
+            "Ask the customer to use a supported secured network.\n"
+            "Never request the Wi-Fi password in chat."
+        )
+
+    if wifi_secured == "unknown":
+        return (
+            "Home Wi-Fi security is not confirmed.\n"
+            "Ask the customer to check whether the home network "
+            "uses the supported WPA/WPA2 security described "
+            "in the supplied pairing guide."
+        )
+
+    # Step 3: Check whether the device hotspot appears.
+    if hotspot_visible == "no":
+        return (
+            "The temporary ST_Smart device hotspot is not visible.\n"
+            "Check whether the product is powered on and in its "
+            "blinking/pairing state.\n"
+            "Use only the approved pairing instructions for "
+            "the exact product model.\n"
+            "Do not recommend an unverified reset sequence."
+        )
+
+    if hotspot_visible == "unknown":
+        return (
+            "The temporary ST_Smart hotspot has not been confirmed.\n"
+            "Ask the customer to check the phone's Wi-Fi list "
+            "for the device hotspot."
+        )
+
+    # Step 4: Check the temporary phone-to-device connection.
+    if phone_connected_to_hotspot == "no":
+        return (
+            "The ST_Smart hotspot is visible but the phone "
+            "is not connected to it.\n"
+            "When prompted by the Sternet Smart app, connect "
+            "the phone temporarily to ST_Smart.\n"
+            "Then return to the app to continue setup."
+        )
+
+    if phone_connected_to_hotspot == "unknown":
+        return (
+            "The phone's connection to the device hotspot "
+            "is not confirmed.\n"
+            "Check whether the phone connected to ST_Smart "
+            "when prompted by the app."
+        )
+
+    # Step 5: Guide the customer to the home network.
+    return (
+        "The temporary ST_Smart connection is confirmed.\n"
+        "Next: Return to the Sternet Smart app and select "
+        "the customer's secured 2.4 GHz home Wi-Fi network.\n"
+        "Enter the Wi-Fi password directly in the app, "
+        "never in SmartAssist chat.\n"
+        "Wait for configuration to complete and confirm "
+        "whether the device appears in the app dashboard."
+    )
+
+
+
+
+def run_pairing_diagnostic():
+    """Run pairing diagnostics and generate a support handoff."""
+
+    print("\n--- DEVICE PAIRING DIAGNOSTICS ---")
+
+    diagnostic_answers = {}
+
+    answer_options = {
+        "1": "yes",
+        "2": "no",
+        "3": "unknown"
+    }
+
+    # Question 1: Home Wi-Fi band
+    print("\nQ1. Is a 2.4 GHz home Wi-Fi network available?")
+    print("1. Yes")
+    print("2. No")
+    print("3. Not sure")
+
+    wifi_choice = input("Enter choice (1-3): ").strip()
+    wifi_24ghz = answer_options.get(wifi_choice)
+
+    if wifi_24ghz is None:
+        print("Invalid choice. Please restart the program.")
+        return
+
+    diagnostic_answers["2.4 GHz home Wi-Fi available"] = wifi_24ghz
+
+    wifi_secured = "unknown"
+    hotspot_visible = "unknown"
+    phone_connected = "unknown"
+
+    # Question 2: Home Wi-Fi security
+    if wifi_24ghz == "yes":
+
+        print("\nQ2. Does your home Wi-Fi use WPA/WPA2 security?")
+        print("1. Yes")
+        print("2. No")
+        print("3. Not sure")
+
+        security_choice = input("Enter choice (1-3): ").strip()
+        wifi_secured = answer_options.get(security_choice)
+
+        if wifi_secured is None:
+            print("Invalid choice. Please restart the program.")
+            return
+
+        diagnostic_answers["Home Wi-Fi WPA/WPA2 security"] = wifi_secured
+
+    # Question 3: Device hotspot visibility
+    if wifi_24ghz == "yes" and wifi_secured == "yes":
+
+        print("\nQ3. Can you see the temporary ST_Smart Wi-Fi hotspot?")
+        print("1. Yes")
+        print("2. No")
+        print("3. Not sure")
+
+        hotspot_choice = input("Enter choice (1-3): ").strip()
+        hotspot_visible = answer_options.get(hotspot_choice)
+
+        if hotspot_visible is None:
+            print("Invalid choice. Please restart the program.")
+            return
+
+        diagnostic_answers["ST_Smart hotspot visible"] = hotspot_visible
+
+    # Question 4: Phone-to-device connection
+    if hotspot_visible == "yes":
+
+        print("\nQ4. Has your phone connected to ST_Smart when prompted?")
+        print("1. Yes")
+        print("2. No")
+        print("3. Not sure")
+
+        connection_choice = input("Enter choice (1-3): ").strip()
+        phone_connected = answer_options.get(connection_choice)
+
+        if phone_connected is None:
+            print("Invalid choice. Please restart the program.")
+            return
+
+        diagnostic_answers["Phone connected to ST_Smart"] = phone_connected
+
+    # Run the pairing diagnostic engine
+    response = get_pairing_action(
+        wifi_24ghz,
+        wifi_secured,
+        hotspot_visible,
+        phone_connected
+    )
+
+    print("\nRECOMMENDED NEXT ACTION")
+    print("-" * 50)
+    print(response)
+    print("-" * 50)
+
+    # Generate support summary
+    run_support_handoff(
+        "Sternet Smart device pairing / setup",
+        diagnostic_answers,
+        response
+    )
+
+
+
+
+def build_support_summary(
+    issue_type,
+    diagnostic_answers,
+    recommendation,
+    action_attempted,
+    resolution_status
+  ):
+    """Generate a uniquely identified SmartAssist support case."""
+
+    if not isinstance(diagnostic_answers, dict):
+        raise TypeError("Diagnostic answers must be a dictionary.")
+
+    resolution_status = str(resolution_status).strip().lower()
+
+    valid_statuses = ("resolved", "unresolved", "unsure")
+
+    if resolution_status not in valid_statuses:
+        raise ValueError(
+            "Resolution status must be resolved, unresolved or unsure."
+        )
+
+    cleaned_answers = {}
+
+    for question, answer in diagnostic_answers.items():
+        question = str(question).strip()
+        answer = str(answer).strip()
+
+        if question and answer:
+            cleaned_answers[question] = answer
+
+    issue_type = str(issue_type).strip()
+    recommendation = str(recommendation).strip()
+    action_attempted = str(action_attempted).strip()
+
+    if not issue_type:
+        raise ValueError("Issue type cannot be empty.")
+
+    if not recommendation:
+        raise ValueError("Recommendation cannot be empty.")
+
+    if not action_attempted:
+        action_attempted = "Not recorded"
+
+    case_id = f"SA-{uuid4().hex[:8].upper()}"
+
+    created_at_utc = datetime.now(
+        timezone.utc
+    ).isoformat(timespec="seconds")
+
+    follow_up_required = resolution_status != "resolved"
+
+    case_status = (
+        "Resolved"
+        if resolution_status == "resolved"
+        else "Needs human support review"
+    )
+
+    return {
+        "case_id": case_id,
+        "created_at_utc": created_at_utc,
+        "issue_type": issue_type,
+        "diagnostic_answers": cleaned_answers,
+        "recommended_next_action": recommendation,
+        "action_attempted": action_attempted,
+        "resolution_status": resolution_status,
+        "case_status": case_status,
+        "support_follow_up_required": follow_up_required
+    }
+
+
+def save_support_case(summary, output_dir=None):
+    """Save a support case as a JSON file."""
+
+    if not isinstance(summary, dict):
+        raise TypeError("Support summary must be a dictionary.")
+
+    case_id = str(summary.get("case_id", "")).strip()
+
+    # Validate the generated case ID before using it as a filename.
+    if not re.fullmatch(r"SA-[A-F0-9]{8}", case_id):
+        raise ValueError("Invalid support case ID.")
+
+    required_fields = [
+        "created_at_utc",
+        "issue_type",
+        "diagnostic_answers",
+        "recommended_next_action",
+        "action_attempted",
+        "resolution_status",
+        "case_status",
+        "support_follow_up_required"
+    ]
+
+    missing_fields = [
+        field for field in required_fields
+        if field not in summary
+    ]
+
+    if missing_fields:
+        raise ValueError(
+            f"Missing support case fields: {missing_fields}"
+        )
+
+    # Keep exported support records separate from source code.
+    if output_dir is None:
+        output_dir = Path(__file__).resolve().parent / "support_cases"
+    else:
+        output_dir = Path(output_dir)
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    file_path = output_dir / f"{case_id}.json"
+
+    # Never overwrite an existing support case.
+    if file_path.exists():
+        raise FileExistsError(
+            f"Support case already exists: {case_id}"
+        )
+
+    with file_path.open("w", encoding="utf-8") as file:
+        json.dump(summary, file, indent=4, ensure_ascii=False)
+        file.write("\n")
+
+    return file_path
+
+
+
+def run_support_handoff(issue_type, diagnostic_answers, recommendation):
+    """Ask for the troubleshooting outcome and generate a support summary."""
+
+    print("\n--- RESOLUTION CONFIRMATION ---")
+
+    action_attempted = input(
+        "What troubleshooting action was attempted? "
+        "(Describe it, or type None): "
+    ).strip()
+
+    if not action_attempted or action_attempted.lower() == "none":
+        action_attempted = "No action attempted or recorded"
+
+    print("\nDid the troubleshooting resolve the issue?")
+    print("1. Yes, resolved")
+    print("2. No, still unresolved")
+    print("3. Not sure")
+
+    resolution_choice = input("Enter choice (1-3): ").strip()
+
+    resolution_options = {
+        "1": "resolved",
+        "2": "unresolved",
+        "3": "unsure"
+    }
+
+    resolution_status = resolution_options.get(resolution_choice)
+
+    if resolution_status is None:
+        print("Invalid selection. Support summary was not generated.")
+        return None
+
+    summary = build_support_summary(
+        issue_type,
+        diagnostic_answers,
+        recommendation,
+        action_attempted,
+        resolution_status
+    )
+
+    try:
+        saved_path = save_support_case(summary)
+        print("\nSupport case saved successfully:")
+        print(saved_path)
+
+    except OSError as error:
+        print("\nWarning: Support summary was generated,")
+        print("but the JSON file could not be saved.")
+        print("Error:", error)
+
+    print("\n========== SUPPORT CASE SUMMARY ==========")
+    print("Case ID:", summary["case_id"])
+    print("Created (UTC):", summary["created_at_utc"])
+    print("Issue:", summary["issue_type"])
+
+    print("\nDiagnostic answers:")
+    for question, answer in summary["diagnostic_answers"].items():
+        print(f"- {question}: {answer}")
+
+    print("\nRecommended action:", summary["recommended_next_action"])
+    print("Action attempted:", summary["action_attempted"])
+    print("Resolution:", summary["resolution_status"])
+    print("Case status:", summary["case_status"])
+    print("Human support follow-up:", summary["support_follow_up_required"])
+    print("==========================================")
+
+    return summary
 
 
 def main():
@@ -494,11 +1166,7 @@ def main():
 
     # Option 2: Cloud remote control
     elif issue_choice == "2":
-        print("\nNEXT WORKFLOW: Cloud remote control")
-        print("First check whether the device works inside the home.")
-        print("Then check whether it fails when the customer is away.")
-        print("Capture the exact in-app cloud status.")
-        print("Detailed workflow will be added separately.")
+        run_remote_control_diagnostic()
 
     # Option 3: Alexa
     elif issue_choice == "3":
@@ -510,11 +1178,7 @@ def main():
 
     # Option 5: Device pairing
     elif issue_choice == "5":
-        print("\nNEXT WORKFLOW: Device pairing")
-        print("Check the 2.4 GHz home Wi-Fi requirement.")
-        print("Explain the temporary ST_Smart device hotspot.")
-        print("Never ask the customer to share their Wi-Fi password.")
-        print("Detailed workflow will be added separately.")
+        run_pairing_diagnostic()
 
     # Option 6: Unclear or multiple issues
     elif issue_choice == "6":

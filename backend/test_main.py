@@ -1,11 +1,26 @@
-
+from datetime import datetime, timezone
 import unittest
+import json
+from tempfile import TemporaryDirectory
 
 from main import (
     get_next_action,
     get_voice_control_action,
-    get_app_control_action
+    get_app_control_action,
+    get_remote_control_action,
+    get_pairing_action,
+    build_support_summary,
+    run_support_handoff,
+    run_app_control_diagnostic,
+    run_voice_diagnostic,
+    run_remote_control_diagnostic,
+    run_pairing_diagnostic,
+    save_support_case
 )
+
+from unittest.mock import patch
+from contextlib import redirect_stdout
+from io import StringIO
 
 
 class TestSmartAssistDiagnostics(unittest.TestCase):
@@ -155,6 +170,567 @@ class TestSmartAssistDiagnostics(unittest.TestCase):
         )
         self.assertIn("2.4 GHz home Wi-Fi", response)
 
+
+    def test_remote_home_control_fails(self):
+        response = get_remote_control_action(
+            "no", "no", "Disconnected / Offline (Cloud Unreachable)"
+        )
+        self.assertIn("app/device-control path first", response.lower())
+
+    def test_remote_home_status_unknown(self):
+        response = get_remote_control_action(
+            "unknown", "no", "Unknown / Not visible"
+        )
+        self.assertIn("same home wi-fi", response.lower())
+
+    def test_remote_away_control_works(self):
+        response = get_remote_control_action(
+            "yes", "yes", "Connected / Online"
+        )
+        self.assertIn("currently works", response.lower())
+        self.assertIn("do not recommend a reset", response.lower())
+
+    def test_remote_away_status_unknown(self):
+        response = get_remote_control_action(
+            "yes", "unknown", "Unknown / Not visible"
+        )
+        self.assertIn("not connected to the home wi-fi", response.lower())
+
+    def test_remote_cloud_disconnected(self):
+        response = get_remote_control_action(
+            "yes", "no",
+            "Disconnected / Offline (Cloud Unreachable)"
+        )
+        self.assertIn("2.4 ghz home wi-fi", response.lower())
+        self.assertIn("do not reset", response.lower())
+
+    def test_remote_local_lan_only(self):
+        response = get_remote_control_action(
+            "yes", "no", "Local / LAN Only"
+        )
+        self.assertIn("cloud connectivity is not confirmed", response.lower())
+
+    def test_remote_reconnecting(self):
+        response = get_remote_control_action(
+            "yes", "no", "Reconnecting / Queued"
+        )
+        self.assertIn("wait briefly", response.lower())
+
+    def test_remote_connected_but_failing(self):
+        response = get_remote_control_action(
+            "yes", "no", "Connected / Online"
+        )
+        self.assertIn("away-from-home control still fails", response.lower())
+        self.assertIn("escalate", response.lower())
+
+    def test_remote_unknown_cloud_status(self):
+        response = get_remote_control_action(
+            "yes", "no", "Unknown / Not visible"
+        )
+        self.assertIn("exact status", response.lower())
+        self.assertIn("escalate", response.lower())
+
+    def test_remote_invalid_home_input(self):
+        response = get_remote_control_action(
+            "maybe", "no", "Connected / Online"
+        )
+        self.assertIn("clarify", response.lower())
+
+
+    def test_pairing_requires_24ghz(self):
+        response = get_pairing_action(
+            "no", "yes", "yes", "yes"
+        )
+        self.assertIn("2.4 GHz", response)
+
+    def test_pairing_unknown_wifi_band(self):
+        response = get_pairing_action(
+            "unknown", "yes", "yes", "yes"
+        )
+        self.assertIn("confirm", response.lower())
+
+    def test_pairing_open_wifi_not_supported(self):
+        response = get_pairing_action(
+            "yes", "no", "yes", "yes"
+        )
+        self.assertIn("open networks are not supported", response.lower())
+
+    def test_pairing_hotspot_not_visible(self):
+        response = get_pairing_action(
+            "yes", "yes", "no", "no"
+        )
+        self.assertIn("blinking/pairing state", response.lower())
+        self.assertIn("exact product model", response.lower())
+
+    def test_pairing_phone_not_connected(self):
+        response = get_pairing_action(
+            "yes", "yes", "yes", "no"
+        )
+        self.assertIn("temporarily to st_smart", response.lower())
+
+    def test_pairing_hotspot_connection_unknown(self):
+        response = get_pairing_action(
+            "yes", "yes", "yes", "unknown"
+        )
+        self.assertIn("connection to the device hotspot", response.lower())
+
+    def test_pairing_ready_for_home_wifi(self):
+        response = get_pairing_action(
+            "yes", "yes", "yes", "yes"
+        )
+        self.assertIn("secured 2.4 ghz home wi-fi", response.lower())
+        self.assertIn("never in smartassist chat", response.lower())
+
+
+    def test_support_summary_resolved(self):
+        summary = build_support_summary(
+            "App control / disabled device card",
+            {"cloud_status": "Connected / Online"},
+            "Consider approved remove-and-re-add.",
+            "Remove-and-re-add not yet attempted.",
+            "resolved"
+        )
+
+        self.assertEqual(summary["case_status"], "Resolved")
+        self.assertFalse(summary["support_follow_up_required"])
+
+    def test_support_summary_unresolved(self):
+        summary = build_support_summary(
+            "Alexa voice control",
+            {"account": "registered"},
+            "Use approved Alexa recovery workflow.",
+            "Rediscovery attempted; issue persists.",
+            "unresolved"
+        )
+
+        self.assertEqual(
+            summary["case_status"],
+            "Needs human support review"
+        )
+        self.assertTrue(summary["support_follow_up_required"])
+
+    def test_support_summary_unsure(self):
+        summary = build_support_summary(
+            "Cloud remote control",
+            {"cloud_status": "Unknown / Not visible"},
+            "Check the exact cloud status.",
+            "No troubleshooting action attempted.",
+            "unsure"
+        )
+
+        self.assertEqual(summary["resolution_status"], "unsure")
+        self.assertTrue(summary["support_follow_up_required"])
+
+    def test_support_summary_preserves_diagnostic_answers(self):
+        summary = build_support_summary(
+            "Device pairing",
+            {
+                "home_wifi": "2.4 GHz",
+                "device_hotspot": "ST_Smart"
+            },
+            "Select secured home Wi-Fi in the app.",
+            "Phone connected to temporary hotspot.",
+            "unresolved"
+        )
+
+        self.assertEqual(
+            summary["diagnostic_answers"]["device_hotspot"],
+            "ST_Smart"
+        )
+
+    def test_support_summary_rejects_invalid_status(self):
+        with self.assertRaises(ValueError):
+            build_support_summary(
+                "Alexa voice control",
+                {},
+                "Follow approved workflow.",
+                "Not attempted",
+                "maybe"
+            )
+
+
+    def test_interactive_handoff_resolved(self):
+        with patch(
+            "builtins.input",
+            side_effect=["Device removed and re-added", "1"]
+        ):
+            output = StringIO()
+
+            with redirect_stdout(output):
+                summary = run_support_handoff(
+                    "App control",
+                    {"cloud_status": "Connected / Online"},
+                    "Use approved remove-and-re-add workflow."
+                )
+
+        self.assertEqual(summary["resolution_status"], "resolved")
+        self.assertFalse(summary["support_follow_up_required"])
+        self.assertIn("SUPPORT CASE SUMMARY", output.getvalue())
+
+    def test_interactive_handoff_unresolved(self):
+        with patch(
+            "builtins.input",
+            side_effect=["Device rediscovered but issue persists", "2"]
+        ):
+            output = StringIO()
+
+            with redirect_stdout(output):
+                summary = run_support_handoff(
+                    "Alexa voice control",
+                    {"account": "registered"},
+                    "Use approved Alexa recovery workflow."
+                )
+
+        self.assertEqual(summary["resolution_status"], "unresolved")
+        self.assertTrue(summary["support_follow_up_required"])
+
+    def test_interactive_handoff_unsure(self):
+        with patch(
+            "builtins.input",
+            side_effect=["No action attempted", "3"]
+        ):
+            output = StringIO()
+
+            with redirect_stdout(output):
+                summary = run_support_handoff(
+                    "Cloud remote control",
+                    {"cloud_status": "Unknown / Not visible"},
+                    "Check the exact cloud status."
+                )
+
+        self.assertEqual(summary["resolution_status"], "unsure")
+        self.assertTrue(summary["support_follow_up_required"])
+
+
+    def test_app_diagnostic_handoff_unresolved(self):
+        with patch(
+            "builtins.input",
+            side_effect=[
+                "1",
+                "1",
+                "1",
+                "Device removed and re-added",
+                "2"
+            ]
+        ):
+            output = StringIO()
+
+            with redirect_stdout(output):
+                run_app_control_diagnostic()
+
+        result = output.getvalue()
+
+        self.assertIn("SUPPORT CASE SUMMARY", result)
+        self.assertIn("Needs human support review", result)
+        self.assertIn("Human support follow-up: True", result)
+
+    def test_app_diagnostic_handoff_resolved(self):
+        with patch(
+            "builtins.input",
+            side_effect=[
+                "1",
+                "1",
+                "1",
+                "Device control restored",
+                "1"
+            ]
+        ):
+            output = StringIO()
+
+            with redirect_stdout(output):
+                run_app_control_diagnostic()
+
+        result = output.getvalue()
+
+        self.assertIn("SUPPORT CASE SUMMARY", result)
+        self.assertIn("Case status: Resolved", result)
+        self.assertIn("Human support follow-up: False", result)
+
+
+    def test_alexa_diagnostic_handoff(self):
+        with patch(
+            "builtins.input",
+            side_effect=[
+                "1",
+                "1",
+                "1",
+                "Alexa rediscovery attempted; issue persists",
+                "2"
+            ]
+        ):
+            output = StringIO()
+
+            with redirect_stdout(output):
+                run_voice_diagnostic("alexa")
+
+        result = output.getvalue()
+
+        self.assertIn("approved Alexa-specific workflow", result)
+        self.assertIn("SUPPORT CASE SUMMARY", result)
+        self.assertIn("Needs human support review", result)
+
+    def test_google_home_diagnostic_handoff(self):
+        with patch(
+            "builtins.input",
+            side_effect=[
+                "1",
+                "1",
+                "1",
+                "Escalated for validated Google Home instructions",
+                "2"
+            ]
+        ):
+            output = StringIO()
+
+            with redirect_stdout(output):
+                run_voice_diagnostic("google home")
+
+        result = output.getvalue()
+
+        self.assertIn("Google Home recovery flow is separate", result)
+        self.assertIn("SUPPORT CASE SUMMARY", result)
+        self.assertIn("Needs human support review", result)
+
+    def test_guest_voice_account_handoff(self):
+        with patch(
+            "builtins.input",
+            side_effect=[
+                "1",
+                "2",
+                "Referred to approved account support",
+                "2"
+            ]
+        ):
+            output = StringIO()
+
+            with redirect_stdout(output):
+                run_voice_diagnostic("alexa")
+
+        result = output.getvalue()
+
+        self.assertIn("Guest login is not eligible", result)
+        self.assertIn("SUPPORT CASE SUMMARY", result)
+        self.assertIn("Human support follow-up: True", result)
+
+
+
+    def test_remote_diagnostic_handoff_unresolved(self):
+        with patch(
+            "builtins.input",
+            side_effect=[
+                "1",
+                "2",
+                "3",
+                "Away-from-home test repeated; still failing",
+                "2"
+            ]
+        ):
+            output = StringIO()
+
+            with redirect_stdout(output):
+                run_remote_control_diagnostic()
+
+        result = output.getvalue()
+
+        self.assertIn("cloud connectivity is not confirmed", result.lower())
+        self.assertIn("SUPPORT CASE SUMMARY", result)
+        self.assertIn("Needs human support review", result)
+
+    def test_remote_diagnostic_handoff_home_control_fails(self):
+        with patch(
+            "builtins.input",
+            side_effect=[
+                "2",
+                "App control issue referred for investigation",
+                "2"
+            ]
+        ):
+            output = StringIO()
+
+            with redirect_stdout(output):
+                run_remote_control_diagnostic()
+
+        result = output.getvalue()
+
+        self.assertIn("app/device-control path first", result.lower())
+        self.assertIn("SUPPORT CASE SUMMARY", result)
+        self.assertIn("Human support follow-up: True", result)
+
+
+    def test_pairing_diagnostic_handoff_unresolved(self):
+        with patch(
+            "builtins.input",
+            side_effect=[
+                "1",
+                "1",
+                "1",
+                "1",
+                "Home Wi-Fi selected but pairing still pending",
+                "2"
+            ]
+        ):
+            output = StringIO()
+
+            with redirect_stdout(output):
+                run_pairing_diagnostic()
+
+        result = output.getvalue()
+
+        self.assertIn("ST_Smart connection is confirmed", result)
+        self.assertIn("SUPPORT CASE SUMMARY", result)
+        self.assertIn("Needs human support review", result)
+
+    def test_pairing_diagnostic_wifi_unavailable(self):
+        with patch(
+            "builtins.input",
+            side_effect=[
+                "2",
+                "Checking router for a 2.4 GHz network",
+                "2"
+            ]
+        ):
+            output = StringIO()
+
+            with redirect_stdout(output):
+                run_pairing_diagnostic()
+
+        result = output.getvalue()
+
+        self.assertIn("2.4 GHz Wi-Fi", result)
+        self.assertIn("SUPPORT CASE SUMMARY", result)
+        self.assertIn("Human support follow-up: True", result)
+
+
+    def test_support_summary_generates_case_id(self):
+        summary = build_support_summary(
+            "Alexa voice control",
+            {"account": "registered"},
+            "Use approved Alexa workflow.",
+            "Rediscovery attempted.",
+            "unresolved"
+        )
+
+        self.assertRegex(
+            summary["case_id"],
+            r"^SA-[A-F0-9]{8}$"
+        )
+
+    def test_support_summary_has_utc_timestamp(self):
+        summary = build_support_summary(
+            "Device pairing",
+            {"wifi": "2.4 GHz"},
+            "Select home Wi-Fi in the app.",
+            "Pairing attempted.",
+            "unresolved"
+        )
+
+        timestamp = datetime.fromisoformat(
+            summary["created_at_utc"]
+        )
+
+        self.assertIsNotNone(timestamp.tzinfo)
+        self.assertEqual(
+            timestamp.utcoffset(),
+            timezone.utc.utcoffset(timestamp)
+        )
+
+    def test_handoff_displays_case_reference(self):
+        with patch(
+            "builtins.input",
+            side_effect=["No action attempted", "2"]
+        ):
+            output = StringIO()
+
+            with redirect_stdout(output):
+                run_support_handoff(
+                    "Cloud remote control",
+                    {"cloud_status": "Local / LAN Only"},
+                    "Escalate for cloud investigation."
+                )
+
+        result = output.getvalue()
+
+        self.assertRegex(result, r"Case ID: SA-[A-F0-9]{8}")
+        self.assertIn("Created (UTC):", result)
+
+
+    def test_support_case_json_export(self):
+        summary = build_support_summary(
+            "Alexa voice control",
+            {"account": "registered"},
+            "Use approved Alexa workflow.",
+            "Rediscovery attempted.",
+            "unresolved"
+        )
+
+        with TemporaryDirectory() as temp_dir:
+            file_path = save_support_case(summary, temp_dir)
+
+            self.assertTrue(file_path.exists())
+
+            with file_path.open(encoding="utf-8") as file:
+                saved_data = json.load(file)
+
+            self.assertEqual(
+                saved_data["case_id"],
+                summary["case_id"]
+            )
+            self.assertEqual(
+                saved_data["resolution_status"],
+                "unresolved"
+            )
+
+    def test_support_case_export_rejects_invalid_id(self):
+        summary = build_support_summary(
+            "Device pairing",
+            {},
+            "Check pairing.",
+            "Not attempted",
+            "unresolved"
+        )
+
+        summary["case_id"] = "../invalid"
+
+        with TemporaryDirectory() as temp_dir:
+            with self.assertRaises(ValueError):
+                save_support_case(summary, temp_dir)
+
+    def test_support_case_export_prevents_overwrite(self):
+        summary = build_support_summary(
+            "App control",
+            {},
+            "Check device status.",
+            "Not attempted",
+            "unresolved"
+        )
+
+        with TemporaryDirectory() as temp_dir:
+            save_support_case(summary, temp_dir)
+
+            with self.assertRaises(FileExistsError):
+                save_support_case(summary, temp_dir)
+
+    def test_support_case_ids_are_unique(self):
+        first = build_support_summary(
+            "Alexa voice control",
+            {},
+            "Check Alexa.",
+            "Not attempted",
+            "unresolved"
+        )
+
+        second = build_support_summary(
+            "Google Home voice control",
+            {},
+            "Check Google Home.",
+            "Not attempted",
+            "unresolved"
+        )
+
+        self.assertNotEqual(
+            first["case_id"],
+            second["case_id"]
+        )
 
 
 

@@ -9,3 +9,5 @@ build/
 __pycache__/
 .DS_Store
 *.log
+# Local support case exports may contain customer-provided details
+backend/support_cases/
