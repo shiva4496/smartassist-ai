@@ -4,6 +4,8 @@ import json
 import re
 from pathlib import Path
 
+from gemini_intent_classifier import classify_customer_message_gemini, IntentClassificationError
+
 # SmartAssist AI
 # Control-channel identification and first diagnostic workflow
 
@@ -1145,12 +1147,60 @@ def main():
     print("       Smart Lighting Diagnostic Assistant")
     print("=" * 55)
 
-    print("\nFIRST: What is not working?")
+    print("\nFIRST: How would you like to report your issue?")
+    print("1. Describe my problem in normal language (AI assistance)")
+    print("2. Select an issue from the traditional menu")
 
-    for number, issue in ISSUE_TYPES.items():
-        print(f"{number}. {issue}")
+    reporting_choice = input("\nChoose option 1 or 2: ").strip()
 
-    issue_choice = input("\nSelect an option (1-6): ").strip()
+    if reporting_choice == "1":
+        customer_message = input("\nDescribe your problem: ").strip()
+
+        try:
+            classification = classify_customer_message_gemini(customer_message)
+            print("\nAI CLASSIFICATION")
+            print("Intent:", classification["intent"])
+            print("Confidence:", classification["confidence"])
+
+            if classification["needs_clarification"]:
+                print("Clarification:", classification["clarifying_question"])
+                return
+
+            intent_to_choice = {
+                "app_control": "1",
+                "cloud_remote_control": "2",
+                "alexa_voice_control": "3",
+                "google_home_voice_control": "4",
+                "pairing_setup": "5",
+            }
+
+            issue_choice = intent_to_choice.get(classification["intent"])
+
+            if issue_choice is None:
+                print("AI could not safely select a diagnostic flow.")
+                return
+
+        except IntentClassificationError as error:
+            print("\nAI classification unavailable:", error)
+            print("Please use the traditional menu instead.")
+            issue_choice = input("Select an option (1-6): ").strip()
+
+    elif reporting_choice == "2":
+        issue_choice = None
+
+    else:
+        print("Invalid selection. Please run the program again.")
+        return
+
+    if reporting_choice == "2" or (
+        reporting_choice == "1" and issue_choice is None
+    ):
+        print("\nTRADITIONAL ISSUE MENU")
+
+        for number, issue in ISSUE_TYPES.items():
+            print(f"{number}. {issue}")
+
+        issue_choice = input("\nSelect an option (1-6): ").strip()
 
     selected_issue = ISSUE_TYPES.get(issue_choice)
 
