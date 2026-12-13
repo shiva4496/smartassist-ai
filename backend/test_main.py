@@ -21,6 +21,19 @@ from main import (
 from unittest.mock import patch
 from contextlib import redirect_stdout
 from io import StringIO
+import main as smartassist_main
+
+def make_main_classification(
+    intent,
+    needs_clarification=False,
+    question=""
+):
+    return {
+        "intent": intent,
+        "confidence": "high",
+        "needs_clarification": needs_clarification,
+        "clarifying_question": question
+    }
 
 
 class TestSmartAssistDiagnostics(unittest.TestCase):
@@ -732,7 +745,106 @@ class TestSmartAssistDiagnostics(unittest.TestCase):
             second["case_id"]
         )
 
+    def test_successful_clarification_routes_to_alexa(self):
+        responses = [
+            make_main_classification(
+                "multiple_or_unclear",
+                True,
+                "Which control method is failing?"
+            ),
+            make_main_classification("alexa_voice_control")
+        ]
 
+        with patch(
+            "builtins.input",
+            side_effect=[
+                "1",
+                "My smart light is not working.",
+                "Alexa cannot control it, but the app works."
+            ]
+        ), patch.object(
+            smartassist_main,
+            "classify_customer_message_gemini",
+            side_effect=responses
+        ) as classifier, patch.object(
+            smartassist_main,
+            "run_voice_diagnostic"
+        ) as voice, redirect_stdout(StringIO()):
+
+            smartassist_main.main()
+
+        self.assertEqual(classifier.call_count, 2)
+        voice.assert_called_once_with("alexa")
+
+    def test_unresolved_clarification_shows_manual_menu(self):
+        unclear = make_main_classification(
+            "multiple_or_unclear",
+            True,
+            "Which control method is failing?"
+        )
+
+        with patch(
+            "builtins.input",
+            side_effect=[
+                "1",
+                "My light is not working.",
+                "I don't know.",
+                "3"
+            ]
+        ), patch.object(
+            smartassist_main,
+            "classify_customer_message_gemini",
+            side_effect=[unclear, unclear]
+        ) as classifier, patch.object(
+            smartassist_main,
+            "run_voice_diagnostic"
+        ) as voice, redirect_stdout(StringIO()) as output:
+
+            smartassist_main.main()
+
+        self.assertEqual(classifier.call_count, 2)
+        self.assertIn("TRADITIONAL ISSUE MENU", output.getvalue())
+        voice.assert_called_once_with("alexa")
+
+    def test_gemini_failure_falls_back_to_manual_menu(self):
+        with patch(
+            "builtins.input",
+            side_effect=[
+                "1",
+                "My light is not working.",
+                "4"
+            ]
+        ), patch.object(
+            smartassist_main,
+            "classify_customer_message_gemini",
+            side_effect=smartassist_main.IntentClassificationError(
+                "Simulated API failure"
+            )
+        ), patch.object(
+            smartassist_main,
+            "run_voice_diagnostic"
+        ) as voice, redirect_stdout(StringIO()):
+
+            smartassist_main.main()
+
+        voice.assert_called_once_with("google home")
+
+    def test_direct_manual_selection_routes_to_alexa(self):
+        with patch(
+            "builtins.input",
+            side_effect=["2", "3"]
+        ), patch.object(
+            smartassist_main,
+            "classify_customer_message_gemini"
+        ) as classifier, patch.object(
+            smartassist_main,
+            "run_voice_diagnostic"
+        ) as voice, redirect_stdout(StringIO()):
+
+            smartassist_main.main()
+
+        classifier.assert_not_called()
+        voice.assert_called_once_with("alexa")
 
 if __name__ == "__main__":
     unittest.main()

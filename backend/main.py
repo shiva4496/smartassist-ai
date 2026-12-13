@@ -1158,50 +1158,88 @@ def main():
 
         try:
             classification = classify_customer_message_gemini(customer_message)
+
+            # Allow one clarification attempt.
+            clarification_attempted = False
+
+            while (
+                classification["needs_clarification"]
+                and not clarification_attempted
+            ):
+                print("\nCLARIFICATION NEEDED")
+                print(
+                    "SmartAssist:",
+                    classification["clarifying_question"]
+                )
+
+                clarification_answer = input(
+                    "\nPlease clarify your issue: "
+                ).strip()
+
+                if not clarification_answer:
+                    break
+
+                clarified_message = (
+                    f"Original customer message: {customer_message}\n"
+                    f"Customer clarification: {clarification_answer}"
+                )
+
+                clarification_attempted = True
+
+                classification = classify_customer_message_gemini(
+                    clarified_message
+                )
+
             print("\nAI CLASSIFICATION")
             print("Intent:", classification["intent"])
             print("Confidence:", classification["confidence"])
 
             if classification["needs_clarification"]:
-                print("Clarification:", classification["clarifying_question"])
-                return
+                print(
+                    "\nSmartAssist could not confidently identify "
+                    "the issue."
+                )
+                print("Please select the issue manually.")
+                issue_choice = None
 
-            intent_to_choice = {
-                "app_control": "1",
-                "cloud_remote_control": "2",
-                "alexa_voice_control": "3",
-                "google_home_voice_control": "4",
-                "pairing_setup": "5",
-            }
+            else:
+                intent_to_choice = {
+                    "app_control": "1",
+                    "cloud_remote_control": "2",
+                    "alexa_voice_control": "3",
+                    "google_home_voice_control": "4",
+                    "pairing_setup": "5",
+                }
 
-            issue_choice = intent_to_choice.get(classification["intent"])
+                issue_choice = intent_to_choice.get(
+                    classification["intent"]
+                )
 
-            if issue_choice is None:
-                print("AI could not safely select a diagnostic flow.")
-                return
+                if issue_choice is None:
+                    print(
+                        "AI could not safely select a diagnostic flow."
+                    )
 
         except IntentClassificationError as error:
             print("\nAI classification unavailable:", error)
             print("Please use the traditional menu instead.")
-            issue_choice = input("Select an option (1-6): ").strip()
+            issue_choice = None
 
     elif reporting_choice == "2":
         issue_choice = None
 
     else:
-        print("Invalid selection. Please run the program again.")
+        print("\nInvalid reporting option. Please run the program again.")
         return
-
-    if reporting_choice == "2" or (
-        reporting_choice == "1" and issue_choice is None
-    ):
+     # Show the traditional menu whenever AI cannot select an issue
+    # or when the customer chooses manual selection.
+    if issue_choice is None:
         print("\nTRADITIONAL ISSUE MENU")
 
         for number, issue in ISSUE_TYPES.items():
             print(f"{number}. {issue}")
 
         issue_choice = input("\nSelect an option (1-6): ").strip()
-
     selected_issue = ISSUE_TYPES.get(issue_choice)
 
     if selected_issue is None:

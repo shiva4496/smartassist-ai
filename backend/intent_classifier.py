@@ -140,7 +140,7 @@ Rules:
 
 
 def validate_classification(result):
-    """Validate the structured classification before using it."""
+    """Validate classification structure and intent/channel consistency."""
 
     required_fields = {
         "intent",
@@ -152,22 +152,44 @@ def validate_classification(result):
     }
 
     if not isinstance(result, dict):
-        raise IntentClassificationError("Classification must be a JSON object.")
+        raise IntentClassificationError(
+            "Classification must be a JSON object."
+        )
 
     if set(result.keys()) != required_fields:
-        raise IntentClassificationError("Classification fields are invalid.")
+        raise IntentClassificationError(
+            "Classification fields are invalid."
+        )
 
-    if result["intent"] not in VALID_INTENTS:
+    if (
+        not isinstance(result["intent"], str)
+        or result["intent"] not in VALID_INTENTS
+    ):
         raise IntentClassificationError("Unknown intent category.")
 
-    if not isinstance(result["matched_channels"], list):
-        raise IntentClassificationError("Matched channels must be a list.")
+    channels = result["matched_channels"]
 
-    if any(channel not in VALID_CHANNELS
-           for channel in result["matched_channels"]):
+    if not isinstance(channels, list):
+        raise IntentClassificationError(
+            "Matched channels must be a list."
+        )
+
+    if any(
+        not isinstance(channel, str)
+        or channel not in VALID_CHANNELS
+        for channel in channels
+    ):
         raise IntentClassificationError("Unknown control channel.")
 
-    if result["confidence"] not in VALID_CONFIDENCE:
+    if len(channels) != len(set(channels)):
+        raise IntentClassificationError(
+            "Duplicate control channels are not allowed."
+        )
+
+    if (
+        not isinstance(result["confidence"], str)
+        or result["confidence"] not in VALID_CONFIDENCE
+    ):
         raise IntentClassificationError("Invalid confidence level.")
 
     if not isinstance(result["needs_clarification"], bool):
@@ -179,22 +201,37 @@ def validate_classification(result):
     if not isinstance(result["reason"], str):
         raise IntentClassificationError("Invalid classification reason.")
 
-    if result["needs_clarification"]:
-        if not result["clarifying_question"].strip():
-            raise IntentClassificationError(
-                "A clarifying question is required."
-            )
+    needs_clarification = result["needs_clarification"]
+    clarifying_question = result["clarifying_question"].strip()
+    intent = result["intent"]
 
-    if (
-        result["intent"] == "multiple_or_unclear"
-        and not result["needs_clarification"]
-    ):
+    if needs_clarification and not clarifying_question:
         raise IntentClassificationError(
-            "Multiple or unclear complaints require clarification."
+            "A clarifying question is required."
         )
 
-    return result
+    if not needs_clarification and clarifying_question:
+        raise IntentClassificationError(
+            "Clarifying question must be empty when clarification is not required."
+        )
 
+    if intent == "multiple_or_unclear":
+        if not needs_clarification:
+            raise IntentClassificationError(
+                "Multiple or unclear complaints require clarification."
+            )
+
+        if len(channels) == 1:
+            raise IntentClassificationError(
+                "Multiple or unclear intent cannot have only one matched channel."
+            )
+    else:
+        if channels != [intent]:
+            raise IntentClassificationError(
+                "A single-channel intent must match exactly one channel."
+            )
+
+    return result
 
 def classify_customer_message(message, client=None, model=None):
     """

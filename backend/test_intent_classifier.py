@@ -7,7 +7,8 @@ from unittest.mock import patch
 
 from intent_classifier import (
     classify_customer_message,
-    IntentClassificationError
+    IntentClassificationError,
+    validate_classification
 )
 
 
@@ -242,6 +243,56 @@ class TestSmartAssistIntentClassifier(unittest.TestCase):
                         "My light is not working."
                     )
 
+    def test_duplicate_matched_channels_are_rejected(self):
+        result = make_result(
+            "app_control",
+            ["app_control", "app_control"]
+        )
+
+        with self.assertRaises(IntentClassificationError):
+            validate_classification(result)
+
+    def test_intent_must_match_its_channel(self):
+        result = make_result(
+            "app_control",
+            ["alexa_voice_control"]
+        )
+
+        with self.assertRaises(IntentClassificationError):
+            validate_classification(result)
+
+    def test_multiple_channels_require_multiple_or_unclear_intent(self):
+        result = make_result(
+            "app_control",
+            ["app_control", "alexa_voice_control"],
+            needs_clarification=True,
+            question="Are both channels affected?"
+        )
+
+        with self.assertRaises(IntentClassificationError):
+            validate_classification(result)
+
+    def test_multiple_or_unclear_rejects_single_matched_channel(self):
+        result = make_result(
+            "multiple_or_unclear",
+            ["app_control"],
+            needs_clarification=True,
+            question="Which control method is failing?"
+        )
+
+        with self.assertRaises(IntentClassificationError):
+            validate_classification(result)
+
+    def test_clarifying_question_must_be_empty_when_not_required(self):
+        result = make_result(
+            "app_control",
+            ["app_control"],
+            needs_clarification=False,
+            question="Is the app control failing?"
+        )
+
+        with self.assertRaises(IntentClassificationError):
+            validate_classification(result)
 
 if __name__ == "__main__":
     unittest.main()
