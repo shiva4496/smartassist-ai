@@ -8,7 +8,8 @@ from unittest.mock import patch
 from intent_classifier import (
     classify_customer_message,
     IntentClassificationError,
-    validate_classification
+    validate_classification,
+    SYSTEM_INSTRUCTIONS
 )
 
 
@@ -293,6 +294,37 @@ class TestSmartAssistIntentClassifier(unittest.TestCase):
 
         with self.assertRaises(IntentClassificationError):
             validate_classification(result)
+
+    def test_system_instructions_define_single_channel_rules(self):
+        normalized_instructions = " ".join(
+            SYSTEM_INSTRUCTIONS.split()
+        )
+
+        self.assertIn(
+            "If exactly one supported control channel is affected",
+            normalized_instructions
+        )
+
+        self.assertIn(
+            "matched_channels must contain exactly that one channel.",
+            normalized_instructions
+        )
+
+    def test_system_instructions_define_multiple_channel_rules(self):
+        self.assertIn(
+            "If two or more different supported control channels",
+            SYSTEM_INSTRUCTIONS
+        )
+
+        self.assertIn(
+            "needs_clarification must be true",
+            SYSTEM_INSTRUCTIONS
+        )
+
+        self.assertIn(
+            "leave matched_channels empty",
+            SYSTEM_INSTRUCTIONS
+        )
 
 if __name__ == "__main__":
     unittest.main()

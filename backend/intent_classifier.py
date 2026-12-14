@@ -123,10 +123,21 @@ Supported categories:
 
 Rules:
 
-- Identify all explicitly mentioned affected channels.
-- If multiple channels are affected, use
-  multiple_or_unclear as the primary intent.
-- If the complaint is ambiguous, ask one useful clarifying question.
+- matched_channels must contain every explicitly affected,
+  supported control channel, exactly once.
+- If exactly one supported control channel is affected,
+  intent must equal that channel and matched_channels
+  must contain exactly that one channel.
+- If two or more different supported control channels
+  are affected, intent must be multiple_or_unclear.
+  In this situation, needs_clarification must be true,
+  and clarifying_question must ask one useful question.
+- If the complaint is too ambiguous to identify a supported
+  channel, use multiple_or_unclear, set needs_clarification
+  to true, and leave matched_channels empty when no channel
+  can be confidently identified.
+- For every single-channel intent, needs_clarification
+  must be false and clarifying_question must be empty.
 - Do not invent symptoms that the customer did not mention.
 - Do not infer or claim a technical root cause.
 - Do not provide troubleshooting instructions or repairs.
