@@ -846,5 +846,190 @@ class TestSmartAssistDiagnostics(unittest.TestCase):
         classifier.assert_not_called()
         voice.assert_called_once_with("alexa")
 
+    def test_support_summary_redacts_password_from_answers(self):
+        summary = build_support_summary(
+            "App control",
+            {"network_details": "Wi-Fi password: abc123"},
+            "Check device status.",
+            "No action attempted",
+            "unresolved"
+        )
+
+        self.assertNotIn(
+            "abc123",
+            str(summary)
+        )
+
+        self.assertIn(
+            "[REDACTED]",
+            str(summary)
+        )
+
+    def test_support_summary_redacts_sensitive_question_answers(self):
+        summary = build_support_summary(
+            "Device pairing",
+            {"Wi-Fi password": "mysecret123"},
+            "Continue approved pairing workflow.",
+            "No action attempted",
+            "unresolved"
+        )
+
+        self.assertEqual(
+            summary["diagnostic_answers"]["Wi-Fi password"],
+            "[REDACTED]"
+        )
+
+    def test_support_summary_preserves_normal_diagnostic_answers(self):
+        summary = build_support_summary(
+            "App control",
+            {"cloud_status": "Connected / Online"},
+            "Check device status.",
+            "Device restarted successfully",
+            "resolved"
+        )
+
+        self.assertEqual(
+            summary["diagnostic_answers"]["cloud_status"],
+            "Connected / Online"
+        )
+
+        self.assertEqual(
+            summary["action_attempted"],
+            "Device restarted successfully"
+        )
+
+
+    def test_mandatory_escalation_overrides_resolved_status(self):
+        summary = build_support_summary(
+            "Electrical safety",
+            {"customer_report": "Burning smell"},
+            "Stop troubleshooting and escalate immediately.",
+            "Troubleshooting stopped.",
+            "resolved",
+            mandatory_escalation=True
+        )
+
+        self.assertEqual(summary["resolution_status"], "resolved")
+        self.assertEqual(
+            summary["case_status"],
+            "Needs human support review"
+        )
+        self.assertTrue(summary["support_follow_up_required"])
+        self.assertTrue(summary["mandatory_escalation"])
+
+    def test_mandatory_escalation_requires_boolean(self):
+        with self.assertRaises(TypeError):
+            build_support_summary(
+                "Electrical safety",
+                {},
+                "Escalate for human review.",
+                "Not attempted",
+                "unresolved",
+                mandatory_escalation="yes"
+            )
+
+    def test_existing_support_summary_defaults_to_no_mandatory_escalation(self):
+        summary = build_support_summary(
+            "App control",
+            {"cloud_status": "Connected / Online"},
+            "Check device status.",
+            "Device control restored.",
+            "resolved"
+        )
+
+        self.assertFalse(summary["mandatory_escalation"])
+        self.assertFalse(summary["support_follow_up_required"])
+        self.assertEqual(summary["case_status"], "Resolved")
+
+    def test_handoff_preserves_mandatory_escalation_when_resolved(self):
+        with patch(
+            "builtins.input",
+            side_effect=[
+                "Customer reports that the issue is resolved",
+                "1"
+            ]
+        ), patch(
+            "main.save_support_case"
+        ) as save_case, redirect_stdout(StringIO()) as output:
+
+            summary = run_support_handoff(
+                "Electrical safety",
+                {"customer_report": "Burning smell"},
+                "Stop troubleshooting and escalate immediately.",
+                mandatory_escalation=True
+            )
+
+        self.assertEqual(summary["resolution_status"], "resolved")
+
+        self.assertEqual(
+            summary["case_status"],
+            "Needs human support review"
+        )
+
+        self.assertTrue(summary["mandatory_escalation"])
+        self.assertTrue(summary["support_follow_up_required"])
+
+        save_case.assert_called_once_with(summary)
+
+        self.assertIn(
+            "Human support follow-up: True",
+            output.getvalue()
+        )
+
+    def test_initial_burning_smell_bypasses_gemini(self):
+        customer_message = (
+            "There is a burning smell from my lighting controller."
+        )
+
+        with patch(
+            "builtins.input",
+            side_effect=["1", customer_message]
+        ), patch(
+            "main.run_critical_safety_handoff"
+        ) as safety_handoff, patch(
+            "main.classify_customer_message_gemini"
+        ) as classifier, redirect_stdout(StringIO()):
+
+            smartassist_main.main()
+
+        safety_handoff.assert_called_once_with(customer_message)
+        classifier.assert_not_called()
+
+    def test_safety_issue_in_clarification_bypasses_second_gemini_call(self):
+        initial_message = "My light is not working properly."
+        clarification = "I can smell smoke from the controller."
+
+        classification = {
+            "intent": "multiple_or_unclear",
+            "matched_channels": [],
+            "confidence": "high",
+            "needs_clarification": True,
+            "clarifying_question": "Can you describe the problem?",
+            "reason": "The complaint is unclear."
+        }
+
+        expected_handoff_message = (
+            f"Original customer message: {initial_message}\n"
+            f"Customer clarification: {clarification}"
+        )
+
+        with patch(
+            "builtins.input",
+            side_effect=["1", initial_message, clarification]
+        ), patch(
+            "main.classify_customer_message_gemini",
+            return_value=classification
+        ) as classifier, patch(
+            "main.run_critical_safety_handoff"
+        ) as safety_handoff, redirect_stdout(StringIO()):
+
+            smartassist_main.main()
+
+        classifier.assert_called_once_with(initial_message)
+
+        safety_handoff.assert_called_once_with(
+            expected_handoff_message
+        )
+
 if __name__ == "__main__":
     unittest.main()

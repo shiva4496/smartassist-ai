@@ -942,7 +942,40 @@ def run_pairing_diagnostic():
         response
     )
 
+SENSITIVE_FIELD_PATTERN = re.compile(
+    r"\b(password|passcode|passphrase|credential|secret|"
+    r"api[_ -]?key|access[_ -]?token)\b",
+    re.IGNORECASE
+)
 
+CREDENTIAL_VALUE_PATTERN = re.compile(
+    r"\b((?:wi[\s-]?fi\s+|network\s+)?password|"
+    r"passcode|passphrase|api[_ -]?key|"
+    r"access[_ -]?token|secret)\b"
+    r"\s*(?:is\s+|[:=]\s*)"
+    r'(?:"[^"]*"|\'[^\']*\'|[^\s,;]+)',
+    re.IGNORECASE
+)
+
+
+def redact_sensitive_text(value):
+    """Redact recognizable credentials from support text."""
+
+    text = str(value)
+
+    return CREDENTIAL_VALUE_PATTERN.sub(
+        lambda match: f"{match.group(1)}: [REDACTED]",
+        text
+    )
+
+
+def sanitize_support_answer(question, answer):
+    """Protect credential answers before support-case storage."""
+
+    if SENSITIVE_FIELD_PATTERN.search(str(question)):
+        return "[REDACTED]"
+
+    return redact_sensitive_text(answer)
 
 
 def build_support_summary(
@@ -950,7 +983,8 @@ def build_support_summary(
     diagnostic_answers,
     recommendation,
     action_attempted,
-    resolution_status
+    resolution_status,
+    mandatory_escalation=False
   ):
     """Generate a uniquely identified SmartAssist support case."""
 
@@ -969,15 +1003,27 @@ def build_support_summary(
     cleaned_answers = {}
 
     for question, answer in diagnostic_answers.items():
-        question = str(question).strip()
-        answer = str(answer).strip()
+        question = redact_sensitive_text(
+            str(question).strip()
+        )
+
+        answer = sanitize_support_answer(
+            question,
+            answer
+        )
 
         if question and answer:
             cleaned_answers[question] = answer
 
-    issue_type = str(issue_type).strip()
-    recommendation = str(recommendation).strip()
-    action_attempted = str(action_attempted).strip()
+    issue_type = redact_sensitive_text(str(issue_type).strip())
+
+    recommendation = redact_sensitive_text(
+        str(recommendation).strip()
+    )
+
+    action_attempted = redact_sensitive_text(
+        str(action_attempted).strip()
+    )
 
     if not issue_type:
         raise ValueError("Issue type cannot be empty.")
@@ -994,12 +1040,18 @@ def build_support_summary(
         timezone.utc
     ).isoformat(timespec="seconds")
 
-    follow_up_required = resolution_status != "resolved"
+    if not isinstance(mandatory_escalation, bool):
+        raise TypeError("Mandatory escalation must be a Boolean.")
+
+    follow_up_required = (
+        mandatory_escalation
+        or resolution_status != "resolved"
+    )
 
     case_status = (
-        "Resolved"
-        if resolution_status == "resolved"
-        else "Needs human support review"
+        "Needs human support review"
+        if follow_up_required
+        else "Resolved"
     )
 
     return {
@@ -1011,7 +1063,8 @@ def build_support_summary(
         "action_attempted": action_attempted,
         "resolution_status": resolution_status,
         "case_status": case_status,
-        "support_follow_up_required": follow_up_required
+        "support_follow_up_required": follow_up_required,
+        "mandatory_escalation": mandatory_escalation
     }
 
 
@@ -1072,7 +1125,12 @@ def save_support_case(summary, output_dir=None):
 
 
 
-def run_support_handoff(issue_type, diagnostic_answers, recommendation):
+def run_support_handoff(
+    issue_type,
+    diagnostic_answers,
+    recommendation,
+    mandatory_escalation=False
+):
     """Ask for the troubleshooting outcome and generate a support summary."""
 
     print("\n--- RESOLUTION CONFIRMATION ---")
@@ -1109,7 +1167,8 @@ def run_support_handoff(issue_type, diagnostic_answers, recommendation):
         diagnostic_answers,
         recommendation,
         action_attempted,
-        resolution_status
+        resolution_status,
+        mandatory_escalation=mandatory_escalation
     )
 
     try:
@@ -1140,6 +1199,77 @@ def run_support_handoff(issue_type, diagnostic_answers, recommendation):
 
     return summary
 
+def detect_critical_safety_issue(customer_message):
+    """
+    Detect potentially dangerous electrical complaints
+    before normal AI classification.
+    """
+
+    safety_patterns = [
+        r"\bburning smell\b",
+        r"\bsmell of burning\b",
+        r"\bsmoke\b",
+        r"\bsparks?\b",
+        r"\bsparking\b",
+        r"\belectrical shock\b",
+        r"\belectric shock\b",
+        r"\boverheating\b",
+        r"\boverheated\b",
+        r"\bmelting\b",
+        r"\bmelted\b",
+        r"\bflames?\b",
+        r"\bfire\b",
+    ]
+
+    message = str(customer_message)
+
+    return any(
+        re.search(pattern, message, re.IGNORECASE)
+        for pattern in safety_patterns
+    )
+
+def run_critical_safety_handoff(customer_message):
+    """Create a mandatory safety escalation without further troubleshooting."""
+
+    recommendation = (
+        "CRITICAL ELECTRICAL SAFETY CONCERN.\n"
+        "Stop using the affected lighting product.\n"
+        "Do not touch, open or attempt to repair the product.\n"
+        "Keep people away from the affected equipment.\n"
+        "If there is smoke, fire or immediate danger, move away "
+        "and contact local emergency services.\n"
+        "Otherwise, seek assistance from qualified electrical "
+        "support or the manufacturer."
+    )
+
+    summary = build_support_summary(
+        "Critical electrical safety concern",
+        {"customer_report": customer_message},
+        recommendation,
+        "No further troubleshooting performed",
+        "unresolved",
+        mandatory_escalation=True
+    )
+
+    try:
+        saved_path = save_support_case(summary)
+
+        print("\nSafety support case saved:")
+        print(saved_path)
+
+    except OSError as error:
+        print("\nWARNING: Safety summary generated but could not be saved.")
+        print("Error:", error)
+
+    print("\n========== CRITICAL SAFETY HANDOFF ==========")
+    print("Case ID:", summary["case_id"])
+    print("Case status:", summary["case_status"])
+    print("Mandatory escalation:", summary["mandatory_escalation"])
+    print("Human support follow-up:", summary["support_follow_up_required"])
+    print("Recommended action:", summary["recommended_next_action"])
+    print("=============================================")
+
+    return summary
 
 def main():
     print("=" * 55)
@@ -1155,6 +1285,14 @@ def main():
 
     if reporting_choice == "1":
         customer_message = input("\nDescribe your problem: ").strip()
+
+        # Safety check must happen before AI classification.
+        if detect_critical_safety_issue(customer_message):
+            print("\nCRITICAL SAFETY ISSUE DETECTED.")
+            print("Normal troubleshooting has been stopped.")
+
+            run_critical_safety_handoff(customer_message)
+            return
 
         try:
             classification = classify_customer_message_gemini(customer_message)
@@ -1183,6 +1321,14 @@ def main():
                     f"Original customer message: {customer_message}\n"
                     f"Customer clarification: {clarification_answer}"
                 )
+
+                # Recheck safety before sending clarification to Gemini.
+                if detect_critical_safety_issue(clarification_answer):
+                    print("\nCRITICAL SAFETY ISSUE DETECTED.")
+                    print("Normal troubleshooting has been stopped.")
+
+                    run_critical_safety_handoff(clarified_message)
+                    return
 
                 clarification_attempted = True
 
