@@ -1031,5 +1031,295 @@ class TestSmartAssistDiagnostics(unittest.TestCase):
             expected_handoff_message
         )
 
+    def test_safety_detector_handles_negation_and_context(self):
+        test_cases = [
+            (
+                "There is a burning smell from my controller.",
+                True
+            ),
+            (
+                "The controller smells burnt.",
+                True
+            ),
+            (
+                "Smoke is coming from my lighting device.",
+                True
+            ),
+            (
+                "I see sparks near the switch.",
+                True
+            ),
+            (
+                "There is no smoke or sparks.",
+                False
+            ),
+            (
+                "The controller is not overheating.",
+                False
+            ),
+            (
+                "I want to run a smoke test in the app.",
+                False
+            ),
+            (
+                "The manual mentions fire safety.",
+                False
+            ),
+            (
+                "My app device card is disabled.",
+                False
+            ),
+            (
+                "The controller is melting.",
+                True
+            ),
+            (
+                "There is no smoke, but I can smell burning.",
+                True
+            ),
+        ]
+
+        for message, expected in test_cases:
+            with self.subTest(message=message):
+                actual = smartassist_main.detect_critical_safety_issue(
+                    message
+                )
+
+                self.assertEqual(
+                    actual,
+                    expected,
+                    msg=f"Unexpected safety result for: {message}"
+                )
+
+
+    def test_advanced_safety_language_scenarios(self):
+        test_cases = [
+            ("The controller is smoking.", True),
+            ("The power module is sparking.", True),
+            ("Smoke is not coming out of the controller.", False),
+            ("There are no signs of overheating.", False),
+            ("The manual says the word smoke appears in the warning section.", False),
+            ("The support article mentions sparks as an example.", False),
+            ("There is smoke from the controller, but no sparks.", True),
+            ("Smoke test completed successfully in the app.", False),
+            ("There is no burning smell, but the controller is melting.", True),
+            ("The controller is very hot to touch.", True),
+            ("The controller smells like burning plastic.", True),
+            ("The controller was reported to be smoking yesterday.", True),
+        ]
+
+        for message, expected in test_cases:
+            with self.subTest(message=message):
+                actual = smartassist_main.detect_critical_safety_issue(
+                    message
+                )
+
+                self.assertEqual(
+                    actual,
+                    expected,
+                    msg=f"Unexpected safety result: {message}"
+                )
+
+    def test_credential_redaction_handles_multiple_formats(self):
+        test_cases = [
+            (
+                "network_details",
+                "Wi-Fi password: testWifi123",
+                "testWifi123",
+                True
+            ),
+            (
+                "support_notes",
+                "The password is testPass123.",
+                "testPass123",
+                True
+            ),
+            (
+                "api_config",
+                "API key: test-api-key-123",
+                "test-api-key-123",
+                True
+            ),
+            (
+                "session_details",
+                "access_token=sample-token-123",
+                "sample-token-123",
+                True
+            ),
+            (
+                "wifi_details",
+                "SSID HomeNet, passcode: 123456",
+                "123456",
+                True
+            ),
+            (
+                "Wi-Fi password",
+                "testWifi123",
+                "testWifi123",
+                True
+            ),
+            (
+                "customer_notes",
+                "The customer uses guest login.",
+                "guest login",
+                False
+            ),
+                        (
+                "wifi_password",
+                "superSecret123",
+                "superSecret123",
+                True
+            ),
+            (
+                "customer_password",
+                "customerSecret123",
+                "customerSecret123",
+                True
+            ),
+                        (
+                "refresh_token",
+                "refresh-token-123",
+                "refresh-token-123",
+                True
+            ),
+            (
+                "session_token",
+                "session-token-456",
+                "session-token-456",
+                True
+            ),
+            (
+                "auth_token",
+                "auth-token-789",
+                "auth-token-789",
+                True
+            ),
+            (
+                "bearer_token",
+                "bearer-token-123",
+                "bearer-token-123",
+                True
+            ),
+            (
+                "client_secret",
+                "client-secret-456",
+                "client-secret-456",
+                True
+            ),
+            (
+                "Authorization",
+                "Bearer eyJhbGciOiJIUzI1NiJ9",
+                "eyJhbGciOiJIUzI1NiJ9",
+                True
+            ),
+            (
+                "notes",
+                "Authorization: Bearer sample-access-token",
+                "sample-access-token",
+                True
+            ),
+            (
+                "notes",
+                "refresh_token=refresh-secret-123",
+                "refresh-secret-123",
+                True
+            ),
+        ]
+
+        for question, answer, sensitive_value, should_redact in test_cases:
+            with self.subTest(question=question):
+                result = smartassist_main.sanitize_support_answer(
+                    question,
+                    answer
+                )
+
+                if should_redact:
+                    self.assertNotIn(sensitive_value, result)
+                    self.assertIn("[REDACTED]", result)
+                else:
+                    self.assertIn(sensitive_value, result)
+
+    def test_support_case_json_never_stores_credentials(self):
+        summary = build_support_summary(
+            "App control",
+            {
+                "wifi_password": "superSecret123",
+                "notes": "Authorization: Bearer sample-access-token",
+                "session": "refresh_token=refresh-secret-123"
+            },
+            "Check device status.",
+            "session_token: session-secret-123",
+            "unresolved"
+        )
+
+        with TemporaryDirectory() as temp_dir:
+            saved_path = save_support_case(
+                summary,
+                output_dir=temp_dir
+            )
+
+            with open(saved_path, "r", encoding="utf-8") as file:
+                saved_content = file.read()
+
+        sensitive_values = [
+            "superSecret123",
+            "sample-access-token",
+            "refresh-secret-123",
+            "session-secret-123"
+        ]
+
+        for secret in sensitive_values:
+            self.assertNotIn(secret, saved_content)
+
+        self.assertIn("[REDACTED]", saved_content)
+
+    def test_support_summary_redacts_credentials_from_all_text_fields(self):
+        summary = build_support_summary(
+            "Authorization: Bearer issue-token-123",
+            {"customer_note": "Normal diagnostic information"},
+            "Use API key: recommendation-secret",
+            "refresh_token=action-secret",
+            "unresolved"
+        )
+
+        serialized = json.dumps(summary)
+
+        sensitive_values = [
+            "issue-token-123",
+            "recommendation-secret",
+            "action-secret"
+        ]
+
+        for secret in sensitive_values:
+            self.assertNotIn(secret, serialized)
+
+        self.assertIn("[REDACTED]", serialized)
+
+        self.assertIn(
+            "Normal diagnostic information",
+            serialized
+        )
+
+    def test_safety_detector_handles_malformed_inputs(self):
+        test_cases = [
+            (None, False),
+            ("", False),
+            ("   ", False),
+            (12345, False),
+            (0, False),
+            ([], False),
+            ({}, False),
+            ("My app is not responding.", False),
+            ("There is smoke coming from my controller.", True),
+        ]
+
+        for message, expected in test_cases:
+            with self.subTest(message=repr(message)):
+                actual = smartassist_main.detect_critical_safety_issue(
+                    message
+                )
+
+                self.assertEqual(actual, expected)
+
 if __name__ == "__main__":
     unittest.main()

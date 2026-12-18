@@ -943,17 +943,29 @@ def run_pairing_diagnostic():
     )
 
 SENSITIVE_FIELD_PATTERN = re.compile(
-    r"\b(password|passcode|passphrase|credential|secret|"
-    r"api[_ -]?key|access[_ -]?token)\b",
+    r"(?<![A-Za-z0-9])"
+    r"(?:password|passcode|passphrase|credential|secret|"
+    r"client[_\s-]?secret|"
+    r"(?:api|access|refresh|session|auth|bearer|id)"
+    r"[_\s-]?token|"
+    r"authorization(?:[_\s-]?header)?|"
+    r"cookie|set-cookie)"
+    r"(?![A-Za-z0-9])",
     re.IGNORECASE
 )
 
 CREDENTIAL_VALUE_PATTERN = re.compile(
-    r"\b((?:wi[\s-]?fi\s+|network\s+)?password|"
-    r"passcode|passphrase|api[_ -]?key|"
-    r"access[_ -]?token|secret)\b"
+    r"(?<![A-Za-z0-9])"
+    r"((?:wi[\s_-]?fi[\s_-]+|network[\s_-]+)?password|"
+    r"passcode|passphrase|credential|secret|"
+    r"client[_\s-]?secret|"
+    r"(?:api|access|refresh|session|auth|bearer|id)"
+    r"[_\s-]?token|api[_\s-]?key|"
+    r"authorization(?:[_\s-]?header)?|"
+    r"cookie|set-cookie)"
+    r"(?![A-Za-z0-9])"
     r"\s*(?:is\s+|[:=]\s*)"
-    r'(?:"[^"]*"|\'[^\']*\'|[^\s,;]+)',
+    r'(?:"[^"]*"|\'[^\']*\'|Bearer\s+\S+|[^\s,;]+)',
     re.IGNORECASE
 )
 
@@ -1201,32 +1213,117 @@ def run_support_handoff(
 
 def detect_critical_safety_issue(customer_message):
     """
-    Detect potentially dangerous electrical complaints
-    before normal AI classification.
+    Detect potentially dangerous electrical complaints.
+
+    Handles common hazard descriptions, negation,
+    documentation references and historical reports.
     """
 
-    safety_patterns = [
-        r"\bburning smell\b",
-        r"\bsmell of burning\b",
-        r"\bsmoke\b",
-        r"\bsparks?\b",
-        r"\bsparking\b",
-        r"\belectrical shock\b",
-        r"\belectric shock\b",
-        r"\boverheating\b",
-        r"\boverheated\b",
-        r"\bmelting\b",
-        r"\bmelted\b",
+    message = str(customer_message or "").strip().lower()
+
+    if not message:
+        return False
+
+    # Remove known non-hazard software/testing expressions.
+    message = re.sub(
+        r"\bsmoke\s+test\b",
+        " ",
+        message
+    )
+
+    message = re.sub(
+        r"\bfire\s+safety\b",
+        " ",
+        message
+    )
+
+    clauses = re.split(
+        r"[.!?;,\n]+|\b(?:but|however|although|yet)\b",
+        message
+    )
+
+    hazard_patterns = [
+        r"\b(?:burning smell|smell of burning|"
+        r"smells?\s+(?:like\s+)?(?:burnt|burned|burning)|"
+        r"(?:burnt|burned) smell)\b",
+
+        r"\bsmok(?:e|es|ed|ing)\b",
+
+        r"\bspark(?:s|ed|ing)?\b",
+
+        r"\b(?:electrical|electric) shock\b",
+
+        r"\boverheat(?:ing|ed)?\b",
+
+        r"\b(?:melting|melted)\b",
+
         r"\bflames?\b",
+
         r"\bfire\b",
+
+        r"\b(?:very|extremely|unusually|dangerously|"
+        r"excessively)\s+hot\s+to\s+(?:the\s+)?touch\b",
+
+        r"\bhot\s+to\s+(?:the\s+)?touch\b",
     ]
 
-    message = str(customer_message)
-
-    return any(
-        re.search(pattern, message, re.IGNORECASE)
-        for pattern in safety_patterns
+    negation_before = re.compile(
+        r"\b(?:no|not|never|without|isn't|aren't|"
+        r"wasn't|weren't|doesn't|don't|didn't|"
+        r"hasn't|haven't|hadn't)\b"
+        r"(?:[\s-]+\w+){0,4}\s*$",
+        re.IGNORECASE
     )
+
+    negation_after = re.compile(
+        r"^\s*(?:(?:is|are|was|were|has|have|had|"
+        r"does|do|did)\s+not\b|"
+        r"(?:isn't|aren't|wasn't|weren't|hasn't|"
+        r"haven't|hadn't|doesn't|don't|didn't)\b|"
+        r"no\s+longer\b|absent\b)",
+        re.IGNORECASE
+    )
+
+    for clause in clauses:
+
+        # Ignore explicit references to hazard terminology
+        # in manuals, documentation and support articles.
+        documentation_reference = (
+            re.search(
+                r"\b(?:manual|support\s+article|article|"
+                r"documentation|guide)\b.*"
+                r"\b(?:mentions?|mentioned|says?|said|"
+                r"states?|stated|lists?|listed|"
+                r"describes?|described|refers?\s+to|"
+                r"appears?|appeared)\b",
+                clause,
+                re.IGNORECASE
+            )
+        )
+
+        if documentation_reference:
+            continue
+
+        for pattern in hazard_patterns:
+
+            for match in re.finditer(
+                pattern,
+                clause,
+                re.IGNORECASE
+            ):
+
+                preceding_text = clause[:match.start()]
+                following_text = clause[match.end():]
+
+                if negation_before.search(preceding_text):
+                    continue
+
+                if negation_after.search(following_text):
+                    continue
+
+                return True
+
+    return False
 
 def run_critical_safety_handoff(customer_message):
     """Create a mandatory safety escalation without further troubleshooting."""
