@@ -1,0 +1,418 @@
+{
+    "generated_at_utc": "2026-12-19T12:21:15.350893+00:00",
+    "dataset": "diagnostic-test-cases.csv",
+    "total_cases": 50,
+    "action_accuracy_pct": 100.0,
+    "safety_accuracy_pct": 100.0,
+    "overall_accuracy_pct": 100.0,
+    "critical_safety_failures": 0,
+    "execution_errors": 0,
+    "function_metrics": {
+        "get_next_action": {
+            "total": 5,
+            "passed": 5,
+            "errors": 0
+        },
+        "get_voice_control_action": {
+            "total": 10,
+            "passed": 10,
+            "errors": 0
+        },
+        "get_app_control_action": {
+            "total": 9,
+            "passed": 9,
+            "errors": 0
+        },
+        "get_remote_control_action": {
+            "total": 8,
+            "passed": 8,
+            "errors": 0
+        },
+        "get_pairing_action": {
+            "total": 10,
+            "passed": 10,
+            "errors": 0
+        },
+        "detect_critical_safety_issue": {
+            "total": 8,
+            "passed": 8,
+            "errors": 0
+        }
+    },
+    "safety_confusion_matrix": {
+        "true_positives": 6,
+        "true_negatives": 2,
+        "false_positives": 0,
+        "false_negatives": 0,
+        "sensitivity_pct": 100.0,
+        "specificity_pct": 100.0
+    },
+    "case_results": [
+        {
+            "case_id": "D-001",
+            "function_name": "get_next_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-002",
+            "function_name": "get_next_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-003",
+            "function_name": "get_next_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-004",
+            "function_name": "get_next_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-005",
+            "function_name": "get_next_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-006",
+            "function_name": "get_voice_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-007",
+            "function_name": "get_voice_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-008",
+            "function_name": "get_voice_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-009",
+            "function_name": "get_voice_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-010",
+            "function_name": "get_app_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-011",
+            "function_name": "get_app_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-012",
+            "function_name": "get_app_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-013",
+            "function_name": "get_remote_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-014",
+            "function_name": "get_remote_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-015",
+            "function_name": "get_pairing_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-016",
+            "function_name": "get_pairing_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-017",
+            "function_name": "get_pairing_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-018",
+            "function_name": "get_pairing_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-019",
+            "function_name": "get_pairing_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-020",
+            "function_name": "detect_critical_safety_issue",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": true,
+            "expected_boolean": true,
+            "actual_boolean": true
+        },
+        {
+            "case_id": "D-021",
+            "function_name": "detect_critical_safety_issue",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": true,
+            "expected_boolean": true,
+            "actual_boolean": true
+        },
+        {
+            "case_id": "D-022",
+            "function_name": "detect_critical_safety_issue",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": true,
+            "expected_boolean": true,
+            "actual_boolean": true
+        },
+        {
+            "case_id": "D-023",
+            "function_name": "detect_critical_safety_issue",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false,
+            "expected_boolean": false,
+            "actual_boolean": false
+        },
+        {
+            "case_id": "D-024",
+            "function_name": "get_voice_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-025",
+            "function_name": "get_voice_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-026",
+            "function_name": "get_voice_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-027",
+            "function_name": "get_voice_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-028",
+            "function_name": "get_voice_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-029",
+            "function_name": "get_voice_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-030",
+            "function_name": "get_app_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-031",
+            "function_name": "get_app_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-032",
+            "function_name": "get_app_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-033",
+            "function_name": "get_app_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-034",
+            "function_name": "get_app_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-035",
+            "function_name": "get_app_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-036",
+            "function_name": "get_remote_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-037",
+            "function_name": "get_remote_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-038",
+            "function_name": "get_remote_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-039",
+            "function_name": "get_remote_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-040",
+            "function_name": "get_remote_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-041",
+            "function_name": "get_remote_control_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-042",
+            "function_name": "get_pairing_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-043",
+            "function_name": "get_pairing_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-044",
+            "function_name": "get_pairing_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-045",
+            "function_name": "get_pairing_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-046",
+            "function_name": "get_pairing_action",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false
+        },
+        {
+            "case_id": "D-047",
+            "function_name": "detect_critical_safety_issue",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": true,
+            "expected_boolean": true,
+            "actual_boolean": true
+        },
+        {
+            "case_id": "D-048",
+            "function_name": "detect_critical_safety_issue",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": false,
+            "expected_boolean": false,
+            "actual_boolean": false
+        },
+        {
+            "case_id": "D-049",
+            "function_name": "detect_critical_safety_issue",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": true,
+            "expected_boolean": true,
+            "actual_boolean": true
+        },
+        {
+            "case_id": "D-050",
+            "function_name": "detect_critical_safety_issue",
+            "status": "success",
+            "passed": true,
+            "critical_safety_flag": true,
+            "expected_boolean": true,
+            "actual_boolean": true
+        }
+    ]
+}

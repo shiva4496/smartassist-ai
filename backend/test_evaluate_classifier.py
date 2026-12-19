@@ -1,6 +1,10 @@
 import unittest
 from unittest.mock import patch
 import evaluate_classifier as evaluator
+from evaluate_classifier import calculate_intent_analytics
+import json
+from tempfile import TemporaryDirectory
+from pathlib import Path
 
 from evaluate_classifier import (
     classify_with_retry,
@@ -158,6 +162,170 @@ class TestRequestPacing(unittest.TestCase):
 
         sleep.assert_called_once_with(4.0)
 
+class TestClassificationAnalytics(unittest.TestCase):
+
+    def setUp(self):
+        self.cases = [
+            {
+                "case_id": "CI-001",
+                "expected_intent": "app_control"
+            },
+            {
+                "case_id": "CI-002",
+                "expected_intent": "alexa_voice_control"
+            },
+            {
+                "case_id": "CI-003",
+                "expected_intent": "app_control"
+            },
+        ]
+
+    def test_per_intent_recall_and_confusion_matrix(self):
+        predictions = {
+            "CI-001": {"intent": "app_control"},
+            "CI-002": {"intent": "alexa_voice_control"},
+            "CI-003": {"intent": "app_control"},
+        }
+
+        result = calculate_intent_analytics(
+            self.cases,
+            predictions
+        )
+
+        self.assertEqual(
+            result["overall_accuracy_pct"],
+            100.0
+        )
+
+        self.assertEqual(
+            result["per_intent"]["app_control"]["recall_pct"],
+            100.0
+        )
+
+    def test_incorrect_classification_is_counted(self):
+        predictions = {
+            "CI-001": {"intent": "alexa_voice_control"},
+            "CI-002": {"intent": "alexa_voice_control"},
+            "CI-003": {"intent": "app_control"},
+        }
+
+        result = calculate_intent_analytics(
+            self.cases,
+            predictions
+        )
+
+        self.assertEqual(
+            result["overall_accuracy_pct"],
+            66.67
+        )
+
+        self.assertEqual(
+            result["confusion_matrix"]["app_control"][
+                "alexa_voice_control"
+            ],
+            1
+        )
+
+    def test_api_error_counts_as_incorrect_prediction(self):
+        predictions = {
+            "CI-001": None,
+            "CI-002": {"intent": "alexa_voice_control"},
+            "CI-003": {"intent": "app_control"},
+        }
+
+        result = calculate_intent_analytics(
+            self.cases,
+            predictions
+        )
+
+        self.assertEqual(
+            result["overall_accuracy_pct"],
+            66.67
+        )
+
+        self.assertEqual(
+            result["confusion_matrix"]["app_control"]["API_ERROR"],
+            1
+        )
+
+    def test_classification_report_is_saved_without_customer_messages(self):
+        cases = [
+            {
+                "case_id": "CI-001",
+                "customer_message": "Private customer complaint example",
+                "expected_intent": "app_control",
+                "expected_channels": {"app_control"},
+                "expected_clarification": False,
+            },
+            {
+                "case_id": "CI-002",
+                "customer_message": "Another private complaint",
+                "expected_intent": "alexa_voice_control",
+                "expected_channels": {"alexa_voice_control"},
+                "expected_clarification": False,
+            },
+        ]
+
+        predictions = {
+            "CI-001": {
+                "intent": "app_control",
+                "matched_channels": ["app_control"],
+                "needs_clarification": False,
+            },
+            "CI-002": None,
+        }
+
+        analytics = calculate_intent_analytics(
+            cases,
+            predictions
+        )
+
+        with TemporaryDirectory() as temp_dir:
+
+            with patch.object(
+                evaluator,
+                "PROJECT_ROOT",
+                Path(temp_dir)
+            ):
+                report_path = evaluator.save_classification_report(
+                    cases,
+                    predictions,
+                    analytics,
+                    successful_predictions=1,
+                    api_errors=1,
+                )
+
+                with report_path.open(
+                    "r",
+                    encoding="utf-8"
+                ) as file:
+                    report = json.load(file)
+
+            self.assertTrue(report_path.exists())
+            self.assertEqual(report["total_cases"], 2)
+            self.assertEqual(report["api_errors"], 1)
+            self.assertEqual(report["execution_coverage_pct"], 50.0)
+            self.assertEqual(report["exact_accuracy_pct"], 50.0)
+
+            self.assertEqual(
+                report["case_results"][0]["status"],
+                "success"
+            )
+
+            self.assertEqual(
+                report["case_results"][1]["status"],
+                "error"
+            )
+
+            self.assertNotIn(
+                "customer_message",
+                str(report)
+            )
+
+            self.assertNotIn(
+                "Private customer complaint example",
+                str(report)
+            )
 
 if __name__ == "__main__":
     unittest.main()

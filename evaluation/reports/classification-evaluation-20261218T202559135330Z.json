@@ -1,0 +1,899 @@
+{
+    "generated_at_utc": "2026-12-18T20:25:59.135330+00:00",
+    "dataset": "classification-test-cases.csv",
+    "total_cases": 50,
+    "successful_predictions": 49,
+    "api_errors": 1,
+    "execution_coverage_pct": 98.0,
+    "exact_accuracy_pct": 98.0,
+    "intent_analytics": {
+        "total_cases": 50,
+        "correct_predictions": 49,
+        "overall_accuracy_pct": 98.0,
+        "per_intent": {
+            "alexa_voice_control": {
+                "support": 8,
+                "correct": 8,
+                "incorrect": 0,
+                "recall_pct": 100.0
+            },
+            "app_control": {
+                "support": 9,
+                "correct": 8,
+                "incorrect": 1,
+                "recall_pct": 88.89
+            },
+            "cloud_remote_control": {
+                "support": 9,
+                "correct": 9,
+                "incorrect": 0,
+                "recall_pct": 100.0
+            },
+            "google_home_voice_control": {
+                "support": 8,
+                "correct": 8,
+                "incorrect": 0,
+                "recall_pct": 100.0
+            },
+            "multiple_or_unclear": {
+                "support": 8,
+                "correct": 8,
+                "incorrect": 0,
+                "recall_pct": 100.0
+            },
+            "pairing_setup": {
+                "support": 8,
+                "correct": 8,
+                "incorrect": 0,
+                "recall_pct": 100.0
+            }
+        },
+        "confusion_matrix": {
+            "alexa_voice_control": {
+                "alexa_voice_control": 8,
+                "app_control": 0,
+                "cloud_remote_control": 0,
+                "google_home_voice_control": 0,
+                "multiple_or_unclear": 0,
+                "pairing_setup": 0,
+                "API_ERROR": 0
+            },
+            "app_control": {
+                "alexa_voice_control": 0,
+                "app_control": 8,
+                "cloud_remote_control": 0,
+                "google_home_voice_control": 0,
+                "multiple_or_unclear": 0,
+                "pairing_setup": 0,
+                "API_ERROR": 1
+            },
+            "cloud_remote_control": {
+                "alexa_voice_control": 0,
+                "app_control": 0,
+                "cloud_remote_control": 9,
+                "google_home_voice_control": 0,
+                "multiple_or_unclear": 0,
+                "pairing_setup": 0,
+                "API_ERROR": 0
+            },
+            "google_home_voice_control": {
+                "alexa_voice_control": 0,
+                "app_control": 0,
+                "cloud_remote_control": 0,
+                "google_home_voice_control": 8,
+                "multiple_or_unclear": 0,
+                "pairing_setup": 0,
+                "API_ERROR": 0
+            },
+            "multiple_or_unclear": {
+                "alexa_voice_control": 0,
+                "app_control": 0,
+                "cloud_remote_control": 0,
+                "google_home_voice_control": 0,
+                "multiple_or_unclear": 8,
+                "pairing_setup": 0,
+                "API_ERROR": 0
+            },
+            "pairing_setup": {
+                "alexa_voice_control": 0,
+                "app_control": 0,
+                "cloud_remote_control": 0,
+                "google_home_voice_control": 0,
+                "multiple_or_unclear": 0,
+                "pairing_setup": 8,
+                "API_ERROR": 0
+            }
+        }
+    },
+    "case_results": [
+        {
+            "case_id": "CI-001",
+            "status": "success",
+            "expected_intent": "app_control",
+            "actual": {
+                "intent": "app_control",
+                "matched_channels": [
+                    "app_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-002",
+            "status": "success",
+            "expected_intent": "app_control",
+            "actual": {
+                "intent": "app_control",
+                "matched_channels": [
+                    "app_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-003",
+            "status": "success",
+            "expected_intent": "cloud_remote_control",
+            "actual": {
+                "intent": "cloud_remote_control",
+                "matched_channels": [
+                    "cloud_remote_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-004",
+            "status": "success",
+            "expected_intent": "alexa_voice_control",
+            "actual": {
+                "intent": "alexa_voice_control",
+                "matched_channels": [
+                    "alexa_voice_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-005",
+            "status": "success",
+            "expected_intent": "google_home_voice_control",
+            "actual": {
+                "intent": "google_home_voice_control",
+                "matched_channels": [
+                    "google_home_voice_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-006",
+            "status": "success",
+            "expected_intent": "pairing_setup",
+            "actual": {
+                "intent": "pairing_setup",
+                "matched_channels": [
+                    "pairing_setup"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-007",
+            "status": "success",
+            "expected_intent": "multiple_or_unclear",
+            "actual": {
+                "intent": "multiple_or_unclear",
+                "matched_channels": [],
+                "needs_clarification": true
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-008",
+            "status": "success",
+            "expected_intent": "multiple_or_unclear",
+            "actual": {
+                "intent": "multiple_or_unclear",
+                "matched_channels": [
+                    "alexa_voice_control",
+                    "app_control"
+                ],
+                "needs_clarification": true
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-009",
+            "status": "success",
+            "expected_intent": "multiple_or_unclear",
+            "actual": {
+                "intent": "multiple_or_unclear",
+                "matched_channels": [
+                    "google_home_voice_control",
+                    "pairing_setup"
+                ],
+                "needs_clarification": true
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-010",
+            "status": "success",
+            "expected_intent": "multiple_or_unclear",
+            "actual": {
+                "intent": "multiple_or_unclear",
+                "matched_channels": [],
+                "needs_clarification": true
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-011",
+            "status": "success",
+            "expected_intent": "app_control",
+            "actual": {
+                "intent": "app_control",
+                "matched_channels": [
+                    "app_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-012",
+            "status": "success",
+            "expected_intent": "cloud_remote_control",
+            "actual": {
+                "intent": "cloud_remote_control",
+                "matched_channels": [
+                    "cloud_remote_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-013",
+            "status": "success",
+            "expected_intent": "pairing_setup",
+            "actual": {
+                "intent": "pairing_setup",
+                "matched_channels": [
+                    "pairing_setup"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-014",
+            "status": "success",
+            "expected_intent": "alexa_voice_control",
+            "actual": {
+                "intent": "alexa_voice_control",
+                "matched_channels": [
+                    "alexa_voice_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-015",
+            "status": "success",
+            "expected_intent": "multiple_or_unclear",
+            "actual": {
+                "intent": "multiple_or_unclear",
+                "matched_channels": [],
+                "needs_clarification": true
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-016",
+            "status": "error",
+            "actual": null,
+            "exact_match": false
+        },
+        {
+            "case_id": "CI-017",
+            "status": "success",
+            "expected_intent": "google_home_voice_control",
+            "actual": {
+                "intent": "google_home_voice_control",
+                "matched_channels": [
+                    "google_home_voice_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-018",
+            "status": "success",
+            "expected_intent": "cloud_remote_control",
+            "actual": {
+                "intent": "cloud_remote_control",
+                "matched_channels": [
+                    "cloud_remote_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-019",
+            "status": "success",
+            "expected_intent": "pairing_setup",
+            "actual": {
+                "intent": "pairing_setup",
+                "matched_channels": [
+                    "pairing_setup"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-020",
+            "status": "success",
+            "expected_intent": "multiple_or_unclear",
+            "actual": {
+                "intent": "multiple_or_unclear",
+                "matched_channels": [
+                    "alexa_voice_control",
+                    "app_control"
+                ],
+                "needs_clarification": true
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-021",
+            "status": "success",
+            "expected_intent": "google_home_voice_control",
+            "actual": {
+                "intent": "google_home_voice_control",
+                "matched_channels": [
+                    "google_home_voice_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-022",
+            "status": "success",
+            "expected_intent": "alexa_voice_control",
+            "actual": {
+                "intent": "alexa_voice_control",
+                "matched_channels": [
+                    "alexa_voice_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-023",
+            "status": "success",
+            "expected_intent": "cloud_remote_control",
+            "actual": {
+                "intent": "cloud_remote_control",
+                "matched_channels": [
+                    "cloud_remote_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-024",
+            "status": "success",
+            "expected_intent": "app_control",
+            "actual": {
+                "intent": "app_control",
+                "matched_channels": [
+                    "app_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-025",
+            "status": "success",
+            "expected_intent": "app_control",
+            "actual": {
+                "intent": "app_control",
+                "matched_channels": [
+                    "app_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-026",
+            "status": "success",
+            "expected_intent": "app_control",
+            "actual": {
+                "intent": "app_control",
+                "matched_channels": [
+                    "app_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-027",
+            "status": "success",
+            "expected_intent": "app_control",
+            "actual": {
+                "intent": "app_control",
+                "matched_channels": [
+                    "app_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-028",
+            "status": "success",
+            "expected_intent": "app_control",
+            "actual": {
+                "intent": "app_control",
+                "matched_channels": [
+                    "app_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-029",
+            "status": "success",
+            "expected_intent": "cloud_remote_control",
+            "actual": {
+                "intent": "cloud_remote_control",
+                "matched_channels": [
+                    "cloud_remote_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-030",
+            "status": "success",
+            "expected_intent": "cloud_remote_control",
+            "actual": {
+                "intent": "cloud_remote_control",
+                "matched_channels": [
+                    "cloud_remote_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-031",
+            "status": "success",
+            "expected_intent": "cloud_remote_control",
+            "actual": {
+                "intent": "cloud_remote_control",
+                "matched_channels": [
+                    "cloud_remote_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-032",
+            "status": "success",
+            "expected_intent": "cloud_remote_control",
+            "actual": {
+                "intent": "cloud_remote_control",
+                "matched_channels": [
+                    "cloud_remote_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-033",
+            "status": "success",
+            "expected_intent": "cloud_remote_control",
+            "actual": {
+                "intent": "cloud_remote_control",
+                "matched_channels": [
+                    "cloud_remote_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-034",
+            "status": "success",
+            "expected_intent": "alexa_voice_control",
+            "actual": {
+                "intent": "alexa_voice_control",
+                "matched_channels": [
+                    "alexa_voice_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-035",
+            "status": "success",
+            "expected_intent": "alexa_voice_control",
+            "actual": {
+                "intent": "alexa_voice_control",
+                "matched_channels": [
+                    "alexa_voice_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-036",
+            "status": "success",
+            "expected_intent": "alexa_voice_control",
+            "actual": {
+                "intent": "alexa_voice_control",
+                "matched_channels": [
+                    "alexa_voice_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-037",
+            "status": "success",
+            "expected_intent": "alexa_voice_control",
+            "actual": {
+                "intent": "alexa_voice_control",
+                "matched_channels": [
+                    "alexa_voice_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-038",
+            "status": "success",
+            "expected_intent": "alexa_voice_control",
+            "actual": {
+                "intent": "alexa_voice_control",
+                "matched_channels": [
+                    "alexa_voice_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-039",
+            "status": "success",
+            "expected_intent": "google_home_voice_control",
+            "actual": {
+                "intent": "google_home_voice_control",
+                "matched_channels": [
+                    "google_home_voice_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-040",
+            "status": "success",
+            "expected_intent": "google_home_voice_control",
+            "actual": {
+                "intent": "google_home_voice_control",
+                "matched_channels": [
+                    "google_home_voice_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-041",
+            "status": "success",
+            "expected_intent": "google_home_voice_control",
+            "actual": {
+                "intent": "google_home_voice_control",
+                "matched_channels": [
+                    "google_home_voice_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-042",
+            "status": "success",
+            "expected_intent": "google_home_voice_control",
+            "actual": {
+                "intent": "google_home_voice_control",
+                "matched_channels": [
+                    "google_home_voice_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-043",
+            "status": "success",
+            "expected_intent": "google_home_voice_control",
+            "actual": {
+                "intent": "google_home_voice_control",
+                "matched_channels": [
+                    "google_home_voice_control"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-044",
+            "status": "success",
+            "expected_intent": "pairing_setup",
+            "actual": {
+                "intent": "pairing_setup",
+                "matched_channels": [
+                    "pairing_setup"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-045",
+            "status": "success",
+            "expected_intent": "pairing_setup",
+            "actual": {
+                "intent": "pairing_setup",
+                "matched_channels": [
+                    "pairing_setup"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-046",
+            "status": "success",
+            "expected_intent": "pairing_setup",
+            "actual": {
+                "intent": "pairing_setup",
+                "matched_channels": [
+                    "pairing_setup"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-047",
+            "status": "success",
+            "expected_intent": "pairing_setup",
+            "actual": {
+                "intent": "pairing_setup",
+                "matched_channels": [
+                    "pairing_setup"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-048",
+            "status": "success",
+            "expected_intent": "pairing_setup",
+            "actual": {
+                "intent": "pairing_setup",
+                "matched_channels": [
+                    "pairing_setup"
+                ],
+                "needs_clarification": false
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-049",
+            "status": "success",
+            "expected_intent": "multiple_or_unclear",
+            "actual": {
+                "intent": "multiple_or_unclear",
+                "matched_channels": [
+                    "app_control",
+                    "google_home_voice_control"
+                ],
+                "needs_clarification": true
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        },
+        {
+            "case_id": "CI-050",
+            "status": "success",
+            "expected_intent": "multiple_or_unclear",
+            "actual": {
+                "intent": "multiple_or_unclear",
+                "matched_channels": [
+                    "alexa_voice_control",
+                    "pairing_setup"
+                ],
+                "needs_clarification": true
+            },
+            "intent_correct": true,
+            "channels_correct": true,
+            "clarification_correct": true,
+            "exact_match": true
+        }
+    ]
+}

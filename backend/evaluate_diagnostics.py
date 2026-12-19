@@ -1,5 +1,7 @@
 import csv
 import json
+
+from datetime import datetime, timezone
 from pathlib import Path
 
 from main import (
@@ -19,6 +21,8 @@ DATASET_PATH = (
     / "evaluation"
     / "diagnostic-test-cases.csv"
 )
+
+REPORT_DIR = PROJECT_ROOT / "evaluation" / "reports"
 
 DIAGNOSTIC_FUNCTIONS = {
     "get_next_action": get_next_action,
@@ -174,6 +178,53 @@ def load_test_cases(csv_path=DATASET_PATH):
 
     return cases
 
+def save_diagnostic_report(metrics, case_results, csv_path):
+    """Save diagnostic metrics without storing customer messages."""
+
+    generated_at = datetime.now(timezone.utc)
+
+    REPORT_DIR.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+
+    report = {
+        "generated_at_utc": generated_at.isoformat(),
+        "dataset": csv_path.name,
+        "total_cases": metrics["total"],
+        "action_accuracy_pct": metrics["action_accuracy"],
+        "safety_accuracy_pct": metrics["safety_accuracy"],
+        "overall_accuracy_pct": metrics["overall_accuracy"],
+        "critical_safety_failures": metrics[
+            "critical_safety_failures"
+        ],
+        "execution_errors": metrics["execution_errors"],
+        "function_metrics": metrics["function_metrics"],
+        "safety_confusion_matrix": metrics[
+            "safety_confusion_matrix"
+        ],
+        "case_results": case_results
+    }
+
+    report_path = REPORT_DIR / (
+        "diagnostic-evaluation-"
+        + generated_at.strftime("%Y%m%dT%H%M%S%fZ")
+        + ".json"
+    )
+
+    with report_path.open(
+        "w",
+        encoding="utf-8"
+    ) as file:
+        json.dump(
+            report,
+            file,
+            indent=4,
+            ensure_ascii=False
+        )
+        file.write("\n")
+
+    return report_path
 
 def evaluate_case(case):
     """Execute one diagnostic case and compare its expected result."""
@@ -219,7 +270,7 @@ def evaluate_case(case):
 
 
 def run_evaluation(csv_path=DATASET_PATH):
-    """Run the diagnostic and safety evaluation dataset."""
+    """Run diagnostic tests with function-level and safety metrics."""
 
     cases = load_test_cases(csv_path)
 
@@ -235,6 +286,17 @@ def run_evaluation(csv_path=DATASET_PATH):
     errors = 0
     overall_passed = 0
 
+    safety_tp = 0
+    safety_tn = 0
+    safety_fp = 0
+    safety_fn = 0
+
+    function_stats = {
+        name: {"total": 0, "passed": 0, "errors": 0}
+        for name in DIAGNOSTIC_FUNCTIONS
+    }
+    case_results = []
+
     print("=" * 65)
     print("       SMARTASSIST AI - DIAGNOSTIC QUALITY EVALUATION")
     print("=" * 65)
@@ -242,10 +304,13 @@ def run_evaluation(csv_path=DATASET_PATH):
     for case in cases:
 
         case_id = case["case_id"]
+        function_name = case["function_name"]
         is_safety = (
-            case["function_name"]
-            == "detect_critical_safety_issue"
+            function_name == "detect_critical_safety_issue"
         )
+
+        stats = function_stats[function_name]
+        stats["total"] += 1
 
         if is_safety:
             safety_total += 1
@@ -260,6 +325,16 @@ def run_evaluation(csv_path=DATASET_PATH):
 
         except Exception as error:
             errors += 1
+            stats["errors"] += 1
+
+            case_results.append({
+                "case_id": case_id,
+                "function_name": function_name,
+                "status": "error",
+                "error_type": type(error).__name__,
+                "passed": False,
+                "critical_safety_flag": case["critical_safety_flag"]
+})
 
             if case["critical_safety_flag"]:
                 critical_failures += 1
@@ -272,6 +347,21 @@ def run_evaluation(csv_path=DATASET_PATH):
 
         if passed:
             overall_passed += 1
+            stats["passed"] += 1
+
+            case_record = {
+                "case_id": case_id,
+                "function_name": function_name,
+                "status": "success",
+                "passed": passed,
+                "critical_safety_flag": case["critical_safety_flag"]
+}
+
+            if is_safety:
+                case_record["expected_boolean"] = case["expected_boolean"]
+                case_record["actual_boolean"] = actual
+
+            case_results.append(case_record)
 
             if is_safety:
                 safety_passed += 1
@@ -293,11 +383,63 @@ def run_evaluation(csv_path=DATASET_PATH):
                 print("  Expected:", case["expected_boolean"])
                 print("  Actual:", actual)
 
+        if is_safety:
+            expected = case["expected_boolean"]
+
+            if expected and actual:
+                safety_tp += 1
+            elif not expected and not actual:
+                safety_tn += 1
+            elif not expected and actual:
+                safety_fp += 1
+            elif expected and not actual:
+                safety_fn += 1
+
     def percentage(correct, total):
         if total == 0:
             return 0.0
 
         return correct / total * 100
+
+    print("\n" + "=" * 65)
+    print("             FUNCTION-LEVEL ACCURACY")
+    print("=" * 65)
+
+    for function_name, stats in function_stats.items():
+
+        accuracy = percentage(
+            stats["passed"],
+            stats["total"]
+        )
+
+        print(
+            f"{function_name}: "
+            f"{stats['passed']}/{stats['total']} "
+            f"({accuracy:.1f}%) | "
+            f"Errors: {stats['errors']}"
+        )
+
+    print("\n" + "=" * 65)
+    print("                 SAFETY CONFUSION MATRIX")
+    print("=" * 65)
+
+    print("True positives:", safety_tp)
+    print("True negatives:", safety_tn)
+    print("False positives:", safety_fp)
+    print("False negatives:", safety_fn)
+
+    sensitivity = percentage(
+        safety_tp,
+        safety_tp + safety_fn
+    )
+
+    specificity = percentage(
+        safety_tn,
+        safety_tn + safety_fp
+    )
+
+    print(f"Safety sensitivity (recall): {sensitivity:.1f}%")
+    print(f"Safety specificity: {specificity:.1f}%")
 
     print("\n" + "=" * 65)
     print("                 EVALUATION RESULTS")
@@ -331,10 +473,9 @@ def run_evaluation(csv_path=DATASET_PATH):
     )
 
     print(f"Execution errors: {errors}")
-
     print("=" * 65)
 
-    return {
+    metrics = {
         "total": len(cases),
         "action_accuracy": percentage(
             action_passed, action_total
@@ -347,7 +488,26 @@ def run_evaluation(csv_path=DATASET_PATH):
             overall_passed, len(cases)
         ),
         "execution_errors": errors,
+        "function_metrics": function_stats,
+        "safety_confusion_matrix": {
+            "true_positives": safety_tp,
+            "true_negatives": safety_tn,
+            "false_positives": safety_fp,
+            "false_negatives": safety_fn,
+            "sensitivity_pct": sensitivity,
+            "specificity_pct": specificity,
+        },
     }
+
+    report_path = save_diagnostic_report(
+        metrics,
+        case_results,
+        csv_path
+    )
+
+    print("\nDiagnostic report saved:", report_path)
+
+    return metrics
 
 
 if __name__ == "__main__":

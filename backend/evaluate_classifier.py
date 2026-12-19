@@ -2,6 +2,8 @@ import csv
 import re
 import time
 from pathlib import Path
+import json
+from datetime import datetime, timezone
 
 from gemini_intent_classifier import (
     classify_customer_message_gemini,
@@ -203,11 +205,194 @@ def classify_with_retry(message, max_attempts=2):
 
             time.sleep(delay_seconds)
 
+def calculate_intent_analytics(cases, predictions_by_case):
+    """Calculate per-intent recall and a classification confusion matrix."""
+
+    labels = sorted({
+        case["expected_intent"]
+        for case in cases
+    })
+
+    columns = labels + ["API_ERROR"]
+
+    matrix = {
+        expected: {
+            predicted: 0
+            for predicted in columns
+        }
+        for expected in labels
+    }
+
+    for case in cases:
+
+        expected = case["expected_intent"]
+        case_id = case["case_id"]
+
+        prediction = predictions_by_case.get(case_id)
+
+        if prediction is None:
+            predicted = "API_ERROR"
+        else:
+            predicted = prediction["intent"]
+
+        matrix[expected][predicted] += 1
+
+    per_intent = {}
+
+    for label in labels:
+
+        support = sum(matrix[label].values())
+        correct = matrix[label][label]
+
+        per_intent[label] = {
+            "support": support,
+            "correct": correct,
+            "incorrect": support - correct,
+            "recall_pct": round(
+                correct / support * 100,
+                2
+            ) if support else 0.0
+        }
+
+    total = len(cases)
+
+    correct_total = sum(
+        matrix[label][label]
+        for label in labels
+    )
+
+    return {
+        "total_cases": total,
+        "correct_predictions": correct_total,
+        "overall_accuracy_pct": round(
+            correct_total / total * 100,
+            2
+        ) if total else 0.0,
+        "per_intent": per_intent,
+        "confusion_matrix": matrix,
+    }
+
+def save_classification_report(
+    cases,
+    predictions_by_case,
+    analytics,
+    successful_predictions,
+    api_errors
+):
+    """Save classification metrics without storing customer messages."""
+
+    generated_at = datetime.now(timezone.utc)
+
+    report_dir = PROJECT_ROOT / "evaluation" / "reports"
+    report_dir.mkdir(parents=True, exist_ok=True)
+
+    case_results = []
+
+    for case in cases:
+        case_id = case["case_id"]
+        prediction = predictions_by_case.get(case_id)
+
+        if prediction is None:
+            case_results.append({
+                "case_id": case_id,
+                "status": "error",
+                "actual": None,
+                "exact_match": False
+            })
+            continue
+
+        actual_channels = sorted(
+            prediction["matched_channels"]
+        )
+
+        expected_channels = sorted(
+            case["expected_channels"]
+        )
+
+        intent_correct = (
+            prediction["intent"] == case["expected_intent"]
+        )
+
+        channels_correct = (
+            actual_channels == expected_channels
+        )
+
+        clarification_correct = (
+            prediction["needs_clarification"]
+            == case["expected_clarification"]
+        )
+
+        case_results.append({
+            "case_id": case_id,
+            "status": "success",
+            "expected_intent": case["expected_intent"],
+            "actual": {
+                "intent": prediction["intent"],
+                "matched_channels": actual_channels,
+                "needs_clarification": prediction[
+                    "needs_clarification"
+                ]
+            },
+            "intent_correct": intent_correct,
+            "channels_correct": channels_correct,
+            "clarification_correct": clarification_correct,
+            "exact_match": (
+                intent_correct
+                and channels_correct
+                and clarification_correct
+            )
+        })
+
+    exact_matches = sum(
+        result["exact_match"]
+        for result in case_results
+    )
+
+    total = len(cases)
+
+    report = {
+        "generated_at_utc": generated_at.isoformat(),
+        "dataset": "classification-test-cases.csv",
+        "total_cases": total,
+        "successful_predictions": successful_predictions,
+        "api_errors": api_errors,
+        "execution_coverage_pct": (
+            round(successful_predictions / total * 100, 2)
+            if total else 0.0
+        ),
+        "exact_accuracy_pct": (
+            round(exact_matches / total * 100, 2)
+            if total else 0.0
+        ),
+        "intent_analytics": analytics,
+        "case_results": case_results
+    }
+
+    report_path = report_dir / (
+        "classification-evaluation-"
+        + generated_at.strftime("%Y%m%dT%H%M%S%fZ")
+        + ".json"
+    )
+
+    with report_path.open(
+        "w",
+        encoding="utf-8"
+    ) as file:
+        json.dump(
+            report,
+            file,
+            indent=4,
+            ensure_ascii=False
+        )
+        file.write("\n")
+
+    return report_path
 
 def run_evaluation(csv_path=DATASET_PATH):
     """Run Gemini classification against every labelled test case."""
 
     cases = load_test_cases(csv_path)
+    predictions_by_case = {}
 
     successful_predictions = 0
     api_errors = 0
@@ -230,6 +415,7 @@ def run_evaluation(csv_path=DATASET_PATH):
             )
         except IntentClassificationError as error:
             api_errors += 1
+            predictions_by_case[case_id] = None
 
             print(
                 f"\n{case_id}: ERROR - "
@@ -239,6 +425,7 @@ def run_evaluation(csv_path=DATASET_PATH):
 
 
         successful_predictions += 1
+        predictions_by_case[case_id] = prediction
         intent_correct = (
             prediction["intent"] == case["expected_intent"]
         )
@@ -299,6 +486,32 @@ def run_evaluation(csv_path=DATASET_PATH):
             return 0.0
         return (correct / total) * 100
 
+    analytics = calculate_intent_analytics(
+        cases,
+        predictions_by_case
+    )
+
+    print("\n" + "=" * 65)
+    print("             PER-INTENT RECALL")
+    print("=" * 65)
+
+    for intent, metrics in analytics["per_intent"].items():
+        print(
+            f"{intent}: "
+            f"{metrics['correct']}/{metrics['support']} "
+            f"({metrics['recall_pct']:.2f}%)"
+        )
+
+    print("\n" + "=" * 65)
+    print("             CLASSIFICATION CONFUSION MATRIX")
+    print("=" * 65)
+
+    for expected, predictions in analytics["confusion_matrix"].items():
+        print(expected, predictions)
+
+    print("\nClassification analytics accuracy:",
+          analytics["overall_accuracy_pct"], "%")
+
     print("\n" + "=" * 65)
     print("                 EVALUATION RESULTS")
     print("=" * 65)
@@ -307,8 +520,10 @@ def run_evaluation(csv_path=DATASET_PATH):
     print(f"Successful classifications: {successful_predictions}")
     print(f"API/validation errors: {api_errors}")
 
+    print("\nMETRICS AMONG SUCCESSFUL API RESPONSES")
+
     print(
-        f"\nPrimary intent accuracy: "
+        f"Primary intent accuracy: "
         f"{correct_intents}/{successful_predictions} "
         f"({percentage(correct_intents, successful_predictions):.1f}%)"
     )
@@ -326,14 +541,33 @@ def run_evaluation(csv_path=DATASET_PATH):
     )
 
     print(
-        f"Exact case accuracy: "
+        f"Exact response accuracy: "
         f"{exact_matches}/{successful_predictions} "
         f"({percentage(exact_matches, successful_predictions):.1f}%)"
     )
 
+    print("\nMETRICS ACROSS ALL TEST CASES")
+
+    print(
+        f"All-case exact accuracy: "
+        f"{exact_matches}/{len(cases)} "
+        f"({percentage(exact_matches, len(cases)):.1f}%)"
+    )
+
     print("=" * 65)
 
+    report_path = save_classification_report(
+        cases,
+        predictions_by_case,
+        analytics,
+        successful_predictions,
+        api_errors
+    )
+
+    print("\nClassification report saved:", report_path)
+
     return {
+        "intent_analytics": analytics,
         "total": len(cases),
         "successful": successful_predictions,
         "api_errors": api_errors,
