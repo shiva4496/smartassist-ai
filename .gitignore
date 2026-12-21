@@ -11,3 +11,5 @@ __pycache__/
 *.log
 # Local support case exports may contain customer-provided details
 backend/support_cases/
+# Active conversation records may contain customer information
+backend/conversations/
