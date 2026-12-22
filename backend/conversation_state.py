@@ -268,9 +268,8 @@ def record_answer(
 
 def record_question_asked(conversation, question_key):
     """
-    Record a question asked during an active conversation.
-
-    Prevents the same question from being recorded twice.
+    Record a question and mark it missing until an answer is received.
+    Prevents duplicate question records and missing-information entries.
     """
 
     if not isinstance(conversation, dict):
@@ -290,10 +289,27 @@ def record_question_asked(conversation, question_key):
             "Invalid asked-questions structure."
         )
 
+    if not isinstance(conversation.get("known_facts"), dict):
+        raise ConversationStateError(
+            "Invalid known-facts structure."
+        )
+
+    if not isinstance(conversation.get("missing_information"), list):
+        raise ConversationStateError(
+            "Invalid missing-information structure."
+        )
+
     if question_key in conversation["asked_questions"]:
         return False
 
     conversation["asked_questions"].append(question_key)
+
+    if (
+        question_key not in conversation["known_facts"]
+        and question_key not in conversation["missing_information"]
+    ):
+        conversation["missing_information"].append(question_key)
+
     conversation["updated_at_utc"] = get_current_timestamp()
 
     return True

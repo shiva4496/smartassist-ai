@@ -2,6 +2,8 @@ from datetime import datetime, timezone
 import unittest
 import json
 from tempfile import TemporaryDirectory
+from conversation_state import create_conversation
+from copy import deepcopy
 
 from main import (
     get_next_action,
@@ -458,6 +460,233 @@ class TestSmartAssistDiagnostics(unittest.TestCase):
         self.assertIn("SUPPORT CASE SUMMARY", result)
         self.assertIn("Case status: Resolved", result)
         self.assertIn("Human support follow-up: False", result)
+
+    def test_voice_diagnostic_saves_answers_live(self):
+        conversation = create_conversation(
+            intent="alexa_voice_control",
+            matched_channels=["alexa_voice_control"]
+        )
+
+        saved_conversations = []
+
+        def capture_save(conversation_data, sanitizer):
+            saved_conversations.append(
+                deepcopy(conversation_data)
+            )
+
+        with patch(
+            "builtins.input",
+            side_effect=["1", "1", "1", "None", "2"]
+        ), patch.object(
+            smartassist_main,
+            "save_conversation",
+            side_effect=capture_save
+        ), patch.object(
+            smartassist_main,
+            "save_support_case",
+            return_value="test-case.json"
+        ), redirect_stdout(StringIO()):
+
+            run_voice_diagnostic("alexa", conversation)
+
+        self.assertGreaterEqual(len(saved_conversations), 7)
+
+        # Question is saved before the customer answers.
+        self.assertEqual(
+            saved_conversations[0]["asked_questions"],
+            ["app_control_works"]
+        )
+        self.assertEqual(
+            saved_conversations[0]["known_facts"],
+            {}
+        )
+
+        # Answer is saved immediately afterward.
+        self.assertEqual(
+            saved_conversations[1]["known_facts"]["app_control_works"],
+            "Yes"
+        )
+
+        # Conditional account question is recorded.
+        self.assertIn(
+            "account_type",
+            saved_conversations[2]["asked_questions"]
+        )
+
+        # Conditional cloud question is recorded.
+        self.assertIn(
+            "cloud_status",
+            saved_conversations[4]["asked_questions"]
+        )
+
+        # Final support handoff links the case.
+        self.assertIsNotNone(
+            saved_conversations[-1]["case_id"]
+        )
+
+        self.assertEqual(
+            len(saved_conversations[-1]["diagnostic_events"]),
+            3
+        )
+
+    def test_app_control_diagnostic_saves_answers_live(self):
+        conversation = create_conversation(
+            intent="app_control",
+            matched_channels=["app_control"]
+        )
+
+        saved_conversations = []
+
+        def capture_save(conversation_data, sanitizer):
+            saved_conversations.append(
+                deepcopy(conversation_data)
+            )
+
+        with patch(
+            "builtins.input",
+            side_effect=["1", "1", "2", "None", "2"]
+        ), patch.object(
+            smartassist_main,
+            "save_conversation",
+            side_effect=capture_save
+        ), patch.object(
+            smartassist_main,
+            "save_support_case",
+            return_value="test-case.json"
+        ), redirect_stdout(StringIO()):
+
+            run_app_control_diagnostic(conversation)
+
+        self.assertGreaterEqual(len(saved_conversations), 7)
+
+        self.assertEqual(
+            saved_conversations[0]["asked_questions"],
+            ["affected_devices"]
+        )
+        self.assertEqual(
+            saved_conversations[1]["known_facts"]["affected_devices"],
+            "one"
+        )
+
+        self.assertIn(
+            "2.4GHz_home_wifi",
+            saved_conversations[2]["asked_questions"]
+        )
+        self.assertIn(
+            "customer_reported_cloud_status",
+            saved_conversations[4]["asked_questions"]
+        )
+
+        self.assertEqual(
+            len(saved_conversations[-1]["diagnostic_events"]),
+            3
+        )
+        self.assertIsNotNone(
+            saved_conversations[-1]["case_id"]
+        )
+
+    def test_remote_control_diagnostic_saves_answers_live(self):
+        conversation = create_conversation(
+            intent="cloud_remote_control",
+            matched_channels=["cloud_remote_control"]
+        )
+
+        saved_conversations = []
+
+        def capture_save(conversation_data, sanitizer):
+            saved_conversations.append(
+                deepcopy(conversation_data)
+            )
+
+        with patch(
+            "builtins.input",
+            side_effect=["1", "2", "2", "None", "2"]
+        ), patch.object(
+            smartassist_main,
+            "save_conversation",
+            side_effect=capture_save
+        ), patch.object(
+            smartassist_main,
+            "save_support_case",
+            return_value="test-case.json"
+        ), redirect_stdout(StringIO()):
+
+            run_remote_control_diagnostic(conversation)
+
+        self.assertGreaterEqual(len(saved_conversations), 7)
+
+        self.assertEqual(
+            saved_conversations[0]["asked_questions"],
+            ["in_home_control"]
+        )
+        self.assertEqual(
+            saved_conversations[1]["known_facts"]["in_home_control"],
+            "yes"
+        )
+
+        self.assertIn(
+            "away_from_home_control",
+            saved_conversations[2]["asked_questions"]
+        )
+        self.assertIn(
+            "cloud_status",
+            saved_conversations[4]["asked_questions"]
+        )
+
+        self.assertEqual(
+            len(saved_conversations[-1]["diagnostic_events"]),
+            3
+        )
+        self.assertIsNotNone(
+            saved_conversations[-1]["case_id"]
+        )
+
+    def test_pairing_diagnostic_saves_answers_live(self):
+        conversation = create_conversation(
+            intent="pairing_setup",
+            matched_channels=["pairing_setup"]
+        )
+
+        saved_conversations = []
+
+        def capture_save(conversation_data, sanitizer):
+            saved_conversations.append(
+                deepcopy(conversation_data)
+            )
+
+        with patch(
+            "builtins.input",
+            side_effect=["1", "1", "1", "1", "None", "2"]
+        ), patch.object(
+            smartassist_main,
+            "save_conversation",
+            side_effect=capture_save
+        ), patch.object(
+            smartassist_main,
+            "save_support_case",
+            return_value="test-case.json"
+        ), redirect_stdout(StringIO()):
+
+            run_pairing_diagnostic(conversation)
+
+        self.assertEqual(len(saved_conversations), 9)
+
+        self.assertEqual(
+            saved_conversations[0]["asked_questions"],
+            ["2.4 GHz home Wi-Fi available"]
+        )
+
+        self.assertEqual(
+            len(saved_conversations[-1]["diagnostic_events"]),
+            4
+        )
+        self.assertEqual(
+            len(saved_conversations[-1]["known_facts"]),
+            4
+        )
+        self.assertIsNotNone(
+            saved_conversations[-1]["case_id"]
+        )
 
 
     def test_alexa_diagnostic_handoff(self):

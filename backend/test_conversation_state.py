@@ -194,6 +194,27 @@ class TestQuestionTracking(unittest.TestCase):
             ["affected_devices"],
         )
 
+    def test_asked_question_is_added_to_missing_information(self):
+        record_question_asked(
+            self.conversation,
+            "affected_devices",
+        )
+
+        self.assertEqual(
+            self.conversation["missing_information"],
+            ["affected_devices"],
+        )
+
+        record_question_asked(
+            self.conversation,
+            "affected_devices",
+        )
+
+        self.assertEqual(
+            self.conversation["missing_information"],
+            ["affected_devices"],
+        )
+
 
 class TestConversationProgress(unittest.TestCase):
 

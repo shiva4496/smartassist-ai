@@ -8,7 +8,9 @@ from gemini_intent_classifier import classify_customer_message_gemini, IntentCla
 from conversation_state import (
     create_conversation,
     record_answer,
+    record_question_asked,
     save_conversation,
+    validate_information_keys,
 )
 
 # SmartAssist AI
@@ -202,6 +204,11 @@ def run_voice_diagnostic(assistant, conversation=None):
     print("2. No")
     print("3. Not sure")
 
+    record_live_conversation_question(
+        conversation,
+        "app_control_works"
+    )
+
     app_choice = input("Enter choice (1-3): ").strip()
 
     app_options = {
@@ -222,6 +229,12 @@ def run_voice_diagnostic(assistant, conversation=None):
         else "Not sure"
     )
 
+    record_live_conversation_answer(
+        conversation,
+        "app_control_works",
+        diagnostic_answers["app_control_works"]
+    )
+
     if app_control is not True:
 
         response = get_voice_control_action(
@@ -237,6 +250,11 @@ def run_voice_diagnostic(assistant, conversation=None):
         print("1. Registered account")
         print("2. Guest login")
         print("3. Not sure")
+
+        record_live_conversation_question(
+            conversation,
+            "account_type"
+        )
 
         account_choice = input("Enter choice (1-3): ").strip()
 
@@ -254,6 +272,12 @@ def run_voice_diagnostic(assistant, conversation=None):
 
         diagnostic_answers["account_type"] = account_type
 
+        record_live_conversation_answer(
+            conversation,
+            "account_type",
+            account_type
+        )
+
         if account_type != "registered":
 
             response = get_voice_control_action(
@@ -270,6 +294,11 @@ def run_voice_diagnostic(assistant, conversation=None):
             for number, status in CLOUD_STATUS_OPTIONS.items():
                 print(f"{number}. {status}")
 
+            record_live_conversation_question(
+                conversation,
+                "cloud_status"
+            )
+
             cloud_choice = input("Enter choice (1-5): ").strip()
 
             cloud_status = CLOUD_STATUS_OPTIONS.get(cloud_choice)
@@ -279,6 +308,13 @@ def run_voice_diagnostic(assistant, conversation=None):
                 return
 
             diagnostic_answers["cloud_status"] = cloud_status
+
+
+            record_live_conversation_answer(
+                conversation,
+                "cloud_status",
+                cloud_status
+            )
 
             response = get_voice_control_action(
                 app_control,
@@ -552,6 +588,11 @@ def run_app_control_diagnostic(conversation=None):
     print("1. Only one device")
     print("2. Multiple devices")
 
+    record_live_conversation_question(
+        conversation,
+        "affected_devices"
+    )
+
     device_choice = input("Enter choice (1-2): ").strip()
 
     affected_devices = {
@@ -563,11 +604,22 @@ def run_app_control_diagnostic(conversation=None):
         print("Invalid choice. Please restart the program.")
         return
 
+    record_live_conversation_answer(
+        conversation,
+        "affected_devices",
+        affected_devices
+    )
+
     # Question 2: 2.4 GHz home Wi-Fi
     print("\nQ2. Is your device connected to the 2.4 GHz home Wi-Fi?")
     print("1. Yes")
     print("2. No")
     print("3. Not sure")
+
+    record_live_conversation_question(
+        conversation,
+        "2.4GHz_home_wifi"
+    )
 
     wifi_choice = input("Enter choice (1-3): ").strip()
 
@@ -581,11 +633,22 @@ def run_app_control_diagnostic(conversation=None):
         print("Invalid choice. Please restart the program.")
         return
 
+    record_live_conversation_answer(
+        conversation,
+        "2.4GHz_home_wifi",
+        wifi_status
+    )
+
     # Question 3: Exact cloud status reported by the customer
     print("\nQ3. What cloud status does the Sternet Smart app show?")
 
     for number, status in CLOUD_STATUS_OPTIONS.items():
         print(f"{number}. {status}")
+
+    record_live_conversation_question(
+        conversation,
+        "customer_reported_cloud_status"
+    )
 
     cloud_choice = input("Enter choice (1-5): ").strip()
 
@@ -594,6 +657,12 @@ def run_app_control_diagnostic(conversation=None):
     if cloud_status is None:
         print("Invalid choice. Please restart the program.")
         return
+
+    record_live_conversation_answer(
+        conversation,
+        "customer_reported_cloud_status",
+        cloud_status
+    )
 
     # Run the deterministic diagnostic engine
     response = get_app_control_action(
@@ -639,6 +708,11 @@ def run_remote_control_diagnostic(conversation=None):
     print("2. No")
     print("3. Not sure")
 
+    record_live_conversation_question(
+        conversation,
+        "in_home_control"
+    )
+
     home_choice = input("Enter choice (1-3): ").strip()
 
     home_options = {
@@ -654,6 +728,12 @@ def run_remote_control_diagnostic(conversation=None):
         return
 
     diagnostic_answers["in_home_control"] = home_status
+
+    record_live_conversation_answer(
+        conversation,
+        "in_home_control",
+        home_status
+    )
 
     # If home control also fails, diagnose that path first.
     if home_status != "yes":
@@ -671,6 +751,11 @@ def run_remote_control_diagnostic(conversation=None):
         print("2. No")
         print("3. Not sure")
 
+        record_live_conversation_question(
+            conversation,
+            "away_from_home_control"
+        )
+
         away_choice = input("Enter choice (1-3): ").strip()
 
         away_options = {
@@ -687,6 +772,12 @@ def run_remote_control_diagnostic(conversation=None):
 
         diagnostic_answers["away_from_home_control"] = away_status
 
+        record_live_conversation_answer(
+            conversation,
+            "away_from_home_control",
+            away_status
+        )
+
         if away_status != "no":
 
             response = get_remote_control_action(
@@ -702,6 +793,11 @@ def run_remote_control_diagnostic(conversation=None):
             for number, status in CLOUD_STATUS_OPTIONS.items():
                 print(f"{number}. {status}")
 
+            record_live_conversation_question(
+                conversation,
+                "cloud_status"
+            )
+
             cloud_choice = input("Enter choice (1-5): ").strip()
 
             cloud_status = CLOUD_STATUS_OPTIONS.get(cloud_choice)
@@ -709,6 +805,12 @@ def run_remote_control_diagnostic(conversation=None):
             if cloud_status is None:
                 print("Invalid selection. Please restart the program.")
                 return
+
+            record_live_conversation_answer(
+                conversation,
+                "cloud_status",
+                cloud_status
+            )
 
             diagnostic_answers["cloud_status"] = cloud_status
 
@@ -866,6 +968,11 @@ def run_pairing_diagnostic(conversation=None):
     print("2. No")
     print("3. Not sure")
 
+    record_live_conversation_question(
+        conversation,
+        "2.4 GHz home Wi-Fi available"
+    )
+
     wifi_choice = input("Enter choice (1-3): ").strip()
     wifi_24ghz = answer_options.get(wifi_choice)
 
@@ -874,6 +981,12 @@ def run_pairing_diagnostic(conversation=None):
         return
 
     diagnostic_answers["2.4 GHz home Wi-Fi available"] = wifi_24ghz
+
+    record_live_conversation_answer(
+        conversation,
+        "2.4 GHz home Wi-Fi available",
+        wifi_24ghz
+    )
 
     wifi_secured = "unknown"
     hotspot_visible = "unknown"
@@ -887,6 +1000,11 @@ def run_pairing_diagnostic(conversation=None):
         print("2. No")
         print("3. Not sure")
 
+        record_live_conversation_question(
+            conversation,
+            "Home Wi-Fi WPA/WPA2 security"
+        )
+
         security_choice = input("Enter choice (1-3): ").strip()
         wifi_secured = answer_options.get(security_choice)
 
@@ -896,6 +1014,12 @@ def run_pairing_diagnostic(conversation=None):
 
         diagnostic_answers["Home Wi-Fi WPA/WPA2 security"] = wifi_secured
 
+        record_live_conversation_answer(
+            conversation,
+            "Home Wi-Fi WPA/WPA2 security",
+            wifi_secured
+        )
+
     # Question 3: Device hotspot visibility
     if wifi_24ghz == "yes" and wifi_secured == "yes":
 
@@ -904,6 +1028,10 @@ def run_pairing_diagnostic(conversation=None):
         print("2. No")
         print("3. Not sure")
 
+        record_live_conversation_question(
+            conversation,
+            "ST_Smart hotspot visible"
+        )
         hotspot_choice = input("Enter choice (1-3): ").strip()
         hotspot_visible = answer_options.get(hotspot_choice)
 
@@ -913,6 +1041,12 @@ def run_pairing_diagnostic(conversation=None):
 
         diagnostic_answers["ST_Smart hotspot visible"] = hotspot_visible
 
+        record_live_conversation_answer(
+            conversation,
+            "ST_Smart hotspot visible",
+            hotspot_visible
+        )
+
     # Question 4: Phone-to-device connection
     if hotspot_visible == "yes":
 
@@ -920,6 +1054,11 @@ def run_pairing_diagnostic(conversation=None):
         print("1. Yes")
         print("2. No")
         print("3. Not sure")
+
+        record_live_conversation_question(
+            conversation,
+            "Phone connected to ST_Smart"
+        )
 
         connection_choice = input("Enter choice (1-3): ").strip()
         phone_connected = answer_options.get(connection_choice)
@@ -929,6 +1068,12 @@ def run_pairing_diagnostic(conversation=None):
             return
 
         diagnostic_answers["Phone connected to ST_Smart"] = phone_connected
+
+        record_live_conversation_answer(
+            conversation,
+            "Phone connected to ST_Smart",
+            phone_connected
+        )
 
     # Run the pairing diagnostic engine
     response = get_pairing_action(
@@ -1003,9 +1148,18 @@ def persist_conversation_with_support_case(
     diagnostic_answers,
     case_id
 ):
-    """Save sanitized diagnostic answers and link the support case."""
+    """Save missing answers and link the support case."""
 
     for question, answer in diagnostic_answers.items():
+        normalized_question = validate_information_keys([question])[0]
+        safe_answer = sanitize_support_answer(question, answer)
+
+        if (
+            conversation["known_facts"].get(normalized_question)
+            == safe_answer.strip()
+        ):
+            continue
+
         record_answer(
             conversation,
             question,
@@ -1020,6 +1174,41 @@ def persist_conversation_with_support_case(
         conversation,
         sanitize_support_answer
     )
+
+def record_live_conversation_question(conversation, question_key):
+    """Record and save a question before waiting for the customer."""
+
+    if conversation is None:
+        return
+
+    try:
+        record_question_asked(conversation, question_key)
+        save_conversation(conversation, sanitize_support_answer)
+
+    except Exception as error:
+        print("\nWarning: Conversation question could not be saved.")
+        print("Error:", error)
+
+
+def record_live_conversation_answer(conversation, question_key, answer):
+    """Record and save a customer answer immediately."""
+
+    if conversation is None:
+        return
+
+    try:
+        record_answer(
+            conversation,
+            question_key,
+            answer,
+            "customer",
+            sanitize_support_answer
+        )
+        save_conversation(conversation, sanitize_support_answer)
+
+    except Exception as error:
+        print("\nWarning: Conversation answer could not be saved.")
+        print("Error:", error)
 
 def build_support_summary(
     issue_type,
