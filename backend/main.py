@@ -5,6 +5,11 @@ import re
 from pathlib import Path
 
 from gemini_intent_classifier import classify_customer_message_gemini, IntentClassificationError
+from conversation_state import (
+    create_conversation,
+    record_answer,
+    save_conversation,
+)
 
 # SmartAssist AI
 # Control-channel identification and first diagnostic workflow
@@ -175,7 +180,7 @@ def get_voice_control_action(app_control_works, account_type,
 
 
 
-def run_voice_diagnostic(assistant):
+def run_voice_diagnostic(assistant, conversation=None):
     """Run voice diagnostics and generate a support handoff."""
 
     assistant = assistant.strip().lower()
@@ -291,7 +296,8 @@ def run_voice_diagnostic(assistant):
     run_support_handoff(
         issue_type,
         diagnostic_answers,
-        response
+        response,
+        conversation=conversation
     )
 
 
@@ -536,7 +542,7 @@ def get_remote_control_action(
         )
 
 
-def run_app_control_diagnostic():
+def run_app_control_diagnostic(conversation=None):
     """Guide a customer through disabled device-card diagnostics."""
 
     print("\n--- APP CONTROL DIAGNOSTICS ---")
@@ -613,13 +619,14 @@ def run_app_control_diagnostic():
     run_support_handoff(
         "Sternet Smart app control / disabled device card",
         diagnostic_answers,
-        response
+        response,
+        conversation=conversation
     )
 
 
 
 
-def run_remote_control_diagnostic():
+def run_remote_control_diagnostic(conversation=None):
     """Run remote-control diagnostics and generate a support summary."""
 
     print("\n--- CLOUD REMOTE CONTROL DIAGNOSTICS ---")
@@ -720,7 +727,8 @@ def run_remote_control_diagnostic():
     run_support_handoff(
         "Cloud remote control from outside the home",
         diagnostic_answers,
-        response
+        response,
+        conversation=conversation
     )
 
 
@@ -839,7 +847,7 @@ def get_pairing_action(
 
 
 
-def run_pairing_diagnostic():
+def run_pairing_diagnostic(conversation=None):
     """Run pairing diagnostics and generate a support handoff."""
 
     print("\n--- DEVICE PAIRING DIAGNOSTICS ---")
@@ -939,7 +947,8 @@ def run_pairing_diagnostic():
     run_support_handoff(
         "Sternet Smart device pairing / setup",
         diagnostic_answers,
-        response
+        response,
+        conversation=conversation
     )
 
 SENSITIVE_FIELD_PATTERN = re.compile(
@@ -989,6 +998,28 @@ def sanitize_support_answer(question, answer):
 
     return redact_sensitive_text(answer)
 
+def persist_conversation_with_support_case(
+    conversation,
+    diagnostic_answers,
+    case_id
+):
+    """Save sanitized diagnostic answers and link the support case."""
+
+    for question, answer in diagnostic_answers.items():
+        record_answer(
+            conversation,
+            question,
+            answer,
+            "customer",
+            sanitize_support_answer
+        )
+
+    conversation["case_id"] = case_id
+
+    save_conversation(
+        conversation,
+        sanitize_support_answer
+    )
 
 def build_support_summary(
     issue_type,
@@ -1141,7 +1172,8 @@ def run_support_handoff(
     issue_type,
     diagnostic_answers,
     recommendation,
-    mandatory_escalation=False
+    mandatory_escalation=False,
+    conversation=None
 ):
     """Ask for the troubleshooting outcome and generate a support summary."""
 
@@ -1187,6 +1219,21 @@ def run_support_handoff(
         saved_path = save_support_case(summary)
         print("\nSupport case saved successfully:")
         print(saved_path)
+
+        if conversation is not None:
+            try:
+                persist_conversation_with_support_case(
+                    conversation,
+                    diagnostic_answers,
+                    summary["case_id"]
+                )
+                print("\nConversation saved successfully:")
+                print(conversation["conversation_id"])
+
+            except Exception as error:
+                print("\nWarning: Support case was saved,")
+                print("but conversation state could not be saved.")
+                print("Error:", error)
 
     except OSError as error:
         print("\nWarning: Support summary was generated,")
@@ -1489,27 +1536,47 @@ def main():
         print("\nInvalid selection. Please run the program again.")
         return
 
+    intent_by_choice = {
+    "1": "app_control",
+    "2": "cloud_remote_control",
+    "3": "alexa_voice_control",
+    "4": "google_home_voice_control",
+    "5": "pairing_setup",
+    }
+
+    conversation = None
+
+    if issue_choice in intent_by_choice:
+        selected_intent = intent_by_choice[issue_choice]
+
+        conversation = create_conversation(
+        intent=selected_intent,
+        matched_channels=[selected_intent]
+        )
+
+        print("\nConversation started:", conversation["conversation_id"])
+
     print("\nSelected issue:", selected_issue)
 
     # Option 1: Disabled device card / app control
     if issue_choice == "1":
-        run_app_control_diagnostic()
+        run_app_control_diagnostic(conversation)
 
     # Option 2: Cloud remote control
     elif issue_choice == "2":
-        run_remote_control_diagnostic()
+        run_remote_control_diagnostic(conversation)
 
     # Option 3: Alexa
     elif issue_choice == "3":
-        run_voice_diagnostic("alexa")
+        run_voice_diagnostic("alexa", conversation)
 
     # Option 4: Google Home
     elif issue_choice == "4":
-        run_voice_diagnostic("google home")
+        run_voice_diagnostic("google home", conversation)
 
     # Option 5: Device pairing
     elif issue_choice == "5":
-        run_pairing_diagnostic()
+        run_pairing_diagnostic(conversation)
 
     # Option 6: Unclear or multiple issues
     elif issue_choice == "6":

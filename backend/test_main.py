@@ -774,7 +774,13 @@ class TestSmartAssistDiagnostics(unittest.TestCase):
             smartassist_main.main()
 
         self.assertEqual(classifier.call_count, 2)
-        voice.assert_called_once_with("alexa")
+        voice.assert_called_once()
+        self.assertEqual(voice.call_args.args[0], "alexa")
+        self.assertIsNotNone(voice.call_args.args[1])
+        self.assertEqual(
+    voice.call_args.args[1]["intent"],
+    "alexa_voice_control"
+)
 
     def test_unresolved_clarification_shows_manual_menu(self):
         unclear = make_main_classification(
@@ -804,7 +810,13 @@ class TestSmartAssistDiagnostics(unittest.TestCase):
 
         self.assertEqual(classifier.call_count, 2)
         self.assertIn("TRADITIONAL ISSUE MENU", output.getvalue())
-        voice.assert_called_once_with("alexa")
+        voice.assert_called_once()
+        self.assertEqual(voice.call_args.args[0], "alexa")
+        self.assertIsNotNone(voice.call_args.args[1])
+        self.assertEqual(
+             voice.call_args.args[1]["intent"],
+            "alexa_voice_control"
+        )
 
     def test_gemini_failure_falls_back_to_manual_menu(self):
         with patch(
@@ -827,7 +839,13 @@ class TestSmartAssistDiagnostics(unittest.TestCase):
 
             smartassist_main.main()
 
-        voice.assert_called_once_with("google home")
+        voice.assert_called_once()
+        self.assertEqual(voice.call_args.args[0], "google home")
+        self.assertIsNotNone(voice.call_args.args[1])
+        self.assertEqual(
+            voice.call_args.args[1]["intent"],
+            "google_home_voice_control"
+        )
 
     def test_direct_manual_selection_routes_to_alexa(self):
         with patch(
@@ -844,7 +862,13 @@ class TestSmartAssistDiagnostics(unittest.TestCase):
             smartassist_main.main()
 
         classifier.assert_not_called()
-        voice.assert_called_once_with("alexa")
+        voice.assert_called_once()
+        self.assertEqual(voice.call_args.args[0], "alexa")
+        self.assertIsNotNone(voice.call_args.args[1])
+        self.assertEqual(
+            voice.call_args.args[1]["intent"],
+            "alexa_voice_control"
+        )
 
     def test_support_summary_redacts_password_from_answers(self):
         summary = build_support_summary(
