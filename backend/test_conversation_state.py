@@ -2,12 +2,13 @@
 import unittest
 from datetime import datetime
 
-from backend.conversation_state import (
+from conversation_state import (
     ConversationStateError,
     create_conversation,
     record_answer,
     record_question_asked,
     get_conversation_progress,
+    transition_conversation_status,
 )
 
 
@@ -214,6 +215,64 @@ class TestQuestionTracking(unittest.TestCase):
             self.conversation["missing_information"],
             ["affected_devices"],
         )
+
+class TestConversationLifecycle(unittest.TestCase):
+
+    def setUp(self):
+        self.conversation = create_conversation(
+            intent="app_control",
+            matched_channels=["app_control"],
+        )
+
+    def test_active_conversation_can_be_completed(self):
+        transition_conversation_status(
+            self.conversation,
+            "completed"
+        )
+
+        self.assertEqual(
+            self.conversation["status"],
+            "completed"
+        )
+
+    def test_active_conversation_can_be_handed_off(self):
+        transition_conversation_status(
+            self.conversation,
+            "handed_off"
+        )
+
+        self.assertEqual(
+            self.conversation["status"],
+            "handed_off"
+        )
+
+    def test_handed_off_conversation_can_be_completed(self):
+        transition_conversation_status(
+            self.conversation,
+            "handed_off"
+        )
+
+        transition_conversation_status(
+            self.conversation,
+            "completed"
+        )
+
+        self.assertEqual(
+            self.conversation["status"],
+            "completed"
+        )
+
+    def test_completed_conversation_cannot_be_reopened(self):
+        transition_conversation_status(
+            self.conversation,
+            "completed"
+        )
+
+        with self.assertRaises(ConversationStateError):
+            transition_conversation_status(
+                self.conversation,
+                "active"
+            )
 
 
 class TestConversationProgress(unittest.TestCase):

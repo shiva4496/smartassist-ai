@@ -314,6 +314,48 @@ def record_question_asked(conversation, question_key):
 
     return True
 
+def transition_conversation_status(conversation, new_status):
+    """
+    Safely transition a conversation through its lifecycle.
+
+    Allowed transitions:
+    active -> handed_off
+    active -> completed
+    handed_off -> completed
+    """
+
+    if not isinstance(conversation, dict):
+        raise ConversationStateError(
+            "Conversation must be a dictionary."
+        )
+
+    current_status = conversation.get("status")
+
+    if current_status not in VALID_STATUSES:
+        raise ConversationStateError(
+            "Conversation has an invalid current status."
+        )
+
+    if not isinstance(new_status, str) or new_status not in VALID_STATUSES:
+        raise ConversationStateError(
+            "Invalid target conversation status."
+        )
+
+    allowed_transitions = {
+        "active": {"handed_off", "completed"},
+        "handed_off": {"completed"},
+        "completed": set(),
+    }
+
+    if new_status not in allowed_transitions[current_status]:
+        raise ConversationStateError(
+            f"Transition from {current_status} to {new_status} is not allowed."
+        )
+
+    conversation["status"] = new_status
+    conversation["updated_at_utc"] = get_current_timestamp()
+
+    return conversation
 
 def get_conversation_progress(conversation):
     """

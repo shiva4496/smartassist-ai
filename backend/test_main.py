@@ -416,6 +416,97 @@ class TestSmartAssistDiagnostics(unittest.TestCase):
         self.assertEqual(summary["resolution_status"], "unsure")
         self.assertTrue(summary["support_follow_up_required"])
 
+    def test_resolved_handoff_completes_conversation(self):
+        conversation = create_conversation(
+            intent="app_control",
+            matched_channels=["app_control"]
+        )
+
+        with patch(
+            "builtins.input",
+            side_effect=["Device control restored", "1"]
+        ), patch.object(
+            smartassist_main,
+            "save_support_case",
+            return_value="test-case.json"
+        ), patch.object(
+            smartassist_main,
+            "save_conversation"
+        ) as save_conversation, redirect_stdout(StringIO()):
+
+            summary = run_support_handoff(
+                "App control",
+                {"cloud_status": "Connected / Online"},
+                "Approved recovery workflow.",
+                conversation=conversation
+            )
+
+        self.assertEqual(summary["resolution_status"], "resolved")
+        self.assertEqual(conversation["status"], "completed")
+        self.assertEqual(conversation["case_id"], summary["case_id"])
+        save_conversation.assert_called_once()
+
+    def test_unresolved_handoff_marks_conversation_handed_off(self):
+        conversation = create_conversation(
+            intent="alexa_voice_control",
+            matched_channels=["alexa_voice_control"]
+        )
+
+        with patch(
+            "builtins.input",
+            side_effect=["Alexa recovery attempted; issue persists", "2"]
+        ), patch.object(
+            smartassist_main,
+            "save_support_case",
+            return_value="test-case.json"
+        ), patch.object(
+            smartassist_main,
+            "save_conversation"
+        ) as save_conversation, redirect_stdout(StringIO()):
+
+            summary = run_support_handoff(
+                "Alexa voice control",
+                {"account": "registered"},
+                "Use approved Alexa recovery workflow.",
+                conversation=conversation
+            )
+
+        self.assertTrue(summary["support_follow_up_required"])
+        self.assertEqual(conversation["status"], "handed_off")
+        self.assertEqual(conversation["case_id"], summary["case_id"])
+        save_conversation.assert_called_once()
+
+    def test_mandatory_escalation_hands_off_resolved_conversation(self):
+        conversation = create_conversation(
+            intent="app_control",
+            matched_channels=["app_control"]
+        )
+
+        with patch(
+            "builtins.input",
+            side_effect=["Device control restored", "1"]
+        ), patch.object(
+            smartassist_main,
+            "save_support_case",
+            return_value="test-case.json"
+        ), patch.object(
+            smartassist_main,
+            "save_conversation"
+        ) as save_conversation, redirect_stdout(StringIO()):
+
+            summary = run_support_handoff(
+                "Electrical safety",
+                {"customer_report": "Safety concern"},
+                "Mandatory human review required.",
+                mandatory_escalation=True,
+                conversation=conversation
+            )
+
+        self.assertEqual(summary["resolution_status"], "resolved")
+        self.assertTrue(summary["support_follow_up_required"])
+        self.assertEqual(conversation["status"], "handed_off")
+        self.assertEqual(conversation["case_id"], summary["case_id"])
+        save_conversation.assert_called_once()
 
     def test_app_diagnostic_handoff_unresolved(self):
         with patch(
@@ -585,6 +676,284 @@ class TestSmartAssistDiagnostics(unittest.TestCase):
             saved_conversations[-1]["case_id"]
         )
 
+    def test_app_control_resumes_from_saved_answers(self):
+        conversation = create_conversation(
+            intent="app_control",
+            matched_channels=["app_control"]
+        )
+
+        original_id = conversation["conversation_id"]
+
+        # Simulate two previously answered diagnostic questions.
+        for question, answer in [
+            ("affected_devices", "one"),
+            ("2.4GHz_home_wifi", "yes"),
+        ]:
+            smartassist_main.record_question_asked(
+                conversation,
+                question
+            )
+
+            smartassist_main.record_answer(
+                conversation,
+                question,
+                answer,
+                "customer",
+                smartassist_main.sanitize_support_answer
+            )
+
+        saved_conversations = []
+
+        def capture_save(conversation_data, sanitizer):
+            saved_conversations.append(
+                deepcopy(conversation_data)
+            )
+
+        with patch(
+            "builtins.input",
+            side_effect=["2", "None", "2"]
+        ) as mocked_input, patch.object(
+            smartassist_main,
+            "save_conversation",
+            side_effect=capture_save
+        ), patch.object(
+            smartassist_main,
+            "save_support_case",
+            return_value="test-case.json"
+        ), redirect_stdout(StringIO()):
+
+            run_app_control_diagnostic(conversation)
+
+        # Only cloud status and support handoff inputs were requested.
+        self.assertEqual(mocked_input.call_count, 3)
+
+        self.assertIn(
+            "Enter choice (1-5):",
+            mocked_input.call_args_list[0].args[0]
+        )
+
+        # Original conversation identity is preserved.
+        self.assertEqual(
+            conversation["conversation_id"],
+            original_id
+        )
+
+        # Previously saved answers remain unchanged.
+        self.assertEqual(
+            conversation["known_facts"]["affected_devices"],
+            "one"
+        )
+        self.assertEqual(
+            conversation["known_facts"]["2.4GHz_home_wifi"],
+            "yes"
+        )
+
+        # Only one new diagnostic answer is added.
+        self.assertEqual(
+            len(conversation["diagnostic_events"]),
+            3
+        )
+
+        self.assertEqual(
+            conversation["known_facts"][
+                "customer_reported_cloud_status"
+            ],
+            "Disconnected / Offline (Cloud Unreachable)"
+        )
+
+        # Final support handoff does not duplicate answers.
+        self.assertEqual(
+            len(saved_conversations[-1]["diagnostic_events"]),
+            3
+        )
+
+        self.assertIsNotNone(
+            saved_conversations[-1]["case_id"]
+        )
+
+    def test_remote_control_resumes_from_saved_answers(self):
+        conversation = create_conversation(
+            intent="cloud_remote_control",
+            matched_channels=["cloud_remote_control"]
+        )
+
+        original_id = conversation["conversation_id"]
+
+        # Simulate two previously answered diagnostic questions.
+        for question, answer in [
+            ("in_home_control", "yes"),
+            ("away_from_home_control", "no"),
+        ]:
+            smartassist_main.record_question_asked(
+                conversation,
+                question
+            )
+
+            smartassist_main.record_answer(
+                conversation,
+                question,
+                answer,
+                "customer",
+                smartassist_main.sanitize_support_answer
+            )
+
+        saved_conversations = []
+
+        def capture_save(conversation_data, sanitizer):
+            saved_conversations.append(
+                deepcopy(conversation_data)
+            )
+
+        with patch(
+            "builtins.input",
+            side_effect=["2", "None", "2"]
+        ) as mocked_input, patch.object(
+            smartassist_main,
+            "save_conversation",
+            side_effect=capture_save
+        ), patch.object(
+            smartassist_main,
+            "save_support_case",
+            return_value="test-case.json"
+        ), redirect_stdout(StringIO()):
+
+            run_remote_control_diagnostic(conversation)
+
+        # Only cloud status and support-handoff inputs were requested.
+        self.assertEqual(mocked_input.call_count, 3)
+
+        self.assertIn(
+            "Enter choice (1-5):",
+            mocked_input.call_args_list[0].args[0]
+        )
+
+        # Original conversation identity is preserved.
+        self.assertEqual(
+            conversation["conversation_id"],
+            original_id
+        )
+
+        # Previously saved answers remain unchanged.
+        self.assertEqual(
+            conversation["known_facts"]["in_home_control"],
+            "yes"
+        )
+        self.assertEqual(
+            conversation["known_facts"]["away_from_home_control"],
+            "no"
+        )
+
+        # Only one new diagnostic answer is added.
+        self.assertEqual(
+            len(conversation["diagnostic_events"]),
+            3
+        )
+
+        self.assertEqual(
+            conversation["known_facts"]["cloud_status"],
+            "Disconnected / Offline (Cloud Unreachable)"
+        )
+
+        # Unresolved support handoff is recorded.
+        self.assertEqual(conversation["status"], "handed_off")
+        self.assertIsNotNone(conversation["case_id"])
+
+        # Final persistence must not duplicate previous answers.
+        self.assertEqual(
+            len(saved_conversations[-1]["diagnostic_events"]),
+            3
+        )
+
+    def test_voice_resumes_from_saved_answers(self):
+        conversation = create_conversation(
+            intent="alexa_voice_control",
+            matched_channels=["alexa_voice_control"]
+        )
+
+        original_id = conversation["conversation_id"]
+
+        # Simulate two previously answered questions.
+        for question, answer in [
+            ("app_control_works", "Yes"),
+            ("account_type", "registered"),
+        ]:
+            smartassist_main.record_question_asked(
+                conversation,
+                question
+            )
+
+            smartassist_main.record_answer(
+                conversation,
+                question,
+                answer,
+                "customer",
+                smartassist_main.sanitize_support_answer
+            )
+
+        saved_conversations = []
+
+        def capture_save(conversation_data, sanitizer):
+            saved_conversations.append(
+                deepcopy(conversation_data)
+            )
+
+        with patch(
+            "builtins.input",
+            side_effect=["2", "None", "2"]
+        ) as mocked_input, patch.object(
+            smartassist_main,
+            "save_conversation",
+            side_effect=capture_save
+        ), patch.object(
+            smartassist_main,
+            "save_support_case",
+            return_value="test-case.json"
+        ), redirect_stdout(StringIO()):
+
+            run_voice_diagnostic("alexa", conversation)
+
+        # Only cloud status and support-handoff inputs were requested.
+        self.assertEqual(mocked_input.call_count, 3)
+
+        self.assertIn(
+            "Enter choice (1-5):",
+            mocked_input.call_args_list[0].args[0]
+        )
+
+        self.assertEqual(
+            conversation["conversation_id"],
+            original_id
+        )
+
+        # Previous answers remain unchanged.
+        self.assertEqual(
+            conversation["known_facts"]["app_control_works"],
+            "Yes"
+        )
+        self.assertEqual(
+            conversation["known_facts"]["account_type"],
+            "registered"
+        )
+
+        # Only one new diagnostic event was created.
+        self.assertEqual(
+            len(conversation["diagnostic_events"]),
+            3
+        )
+
+        self.assertEqual(
+            conversation["known_facts"]["cloud_status"],
+            "Disconnected / Offline (Cloud Unreachable)"
+        )
+
+        self.assertEqual(conversation["status"], "handed_off")
+        self.assertIsNotNone(conversation["case_id"])
+
+        self.assertEqual(
+            len(saved_conversations[-1]["diagnostic_events"]),
+            3
+        )
+
     def test_remote_control_diagnostic_saves_answers_live(self):
         conversation = create_conversation(
             intent="cloud_remote_control",
@@ -686,6 +1055,96 @@ class TestSmartAssistDiagnostics(unittest.TestCase):
         )
         self.assertIsNotNone(
             saved_conversations[-1]["case_id"]
+        )
+
+    def test_pairing_resumes_from_saved_answers(self):
+        conversation = create_conversation(
+            intent="pairing_setup",
+            matched_channels=["pairing_setup"]
+        )
+
+        original_id = conversation["conversation_id"]
+
+        previous_answers = [
+            ("2.4 GHz home Wi-Fi available", "yes"),
+            ("Home Wi-Fi WPA/WPA2 security", "yes"),
+            ("ST_Smart hotspot visible", "yes"),
+        ]
+
+        for question, answer in previous_answers:
+            smartassist_main.record_question_asked(
+                conversation,
+                question
+            )
+
+            smartassist_main.record_answer(
+                conversation,
+                question,
+                answer,
+                "customer",
+                smartassist_main.sanitize_support_answer
+            )
+
+        saved_conversations = []
+
+        def capture_save(conversation_data, sanitizer):
+            saved_conversations.append(
+                deepcopy(conversation_data)
+            )
+
+        with patch(
+            "builtins.input",
+            side_effect=["1", "None", "2"]
+        ) as mocked_input, patch.object(
+            smartassist_main,
+            "save_conversation",
+            side_effect=capture_save
+        ), patch.object(
+            smartassist_main,
+            "save_support_case",
+            return_value="test-case.json"
+        ), redirect_stdout(StringIO()):
+
+            run_pairing_diagnostic(conversation)
+
+        # Only phone connection and support-handoff inputs are requested.
+        self.assertEqual(mocked_input.call_count, 3)
+
+        self.assertIn(
+            "Enter choice (1-3):",
+            mocked_input.call_args_list[0].args[0]
+        )
+
+        self.assertEqual(
+            conversation["conversation_id"],
+            original_id
+        )
+
+        # Previous answers remain unchanged.
+        for question, answer in previous_answers:
+            self.assertEqual(
+                conversation["known_facts"][question],
+                answer
+            )
+
+        # Only one new diagnostic answer is added.
+        self.assertEqual(
+            len(conversation["diagnostic_events"]),
+            4
+        )
+
+        self.assertEqual(
+            conversation["known_facts"]["Phone connected to ST_Smart"],
+            "yes"
+        )
+
+        self.assertEqual(conversation["status"], "handed_off")
+        self.assertIsNotNone(conversation["case_id"])
+
+        # Support handoff does not duplicate previous answers.
+        self.assertEqual(
+            len(saved_conversations[-1]["diagnostic_events"]),
+            4
         )
 
 
@@ -1573,6 +2032,125 @@ class TestSmartAssistDiagnostics(unittest.TestCase):
                 )
 
                 self.assertEqual(actual, expected)
+
+    def test_resume_routes_all_supported_diagnostic_workflows(self):
+        scenarios = [
+            ("app_control", "run_app_control_diagnostic", ()),
+            ("cloud_remote_control", "run_remote_control_diagnostic", ()),
+            ("alexa_voice_control", "run_voice_diagnostic", ("alexa",)),
+            ("google_home_voice_control", "run_voice_diagnostic", ("google home",)),
+            ("pairing_setup", "run_pairing_diagnostic", ()),
+        ]
+
+        for intent, function_name, extra_args in scenarios:
+            with self.subTest(intent=intent):
+                conversation = create_conversation(
+                    intent=intent,
+                    matched_channels=[intent]
+                )
+
+                conversation_id = conversation["conversation_id"]
+
+                with patch(
+                    "builtins.input",
+                    return_value=conversation_id
+                ), patch.object(
+                    smartassist_main,
+                    "load_conversation",
+                    return_value=conversation
+                ) as load_mock, patch.object(
+                    smartassist_main,
+                    function_name
+                ) as diagnostic_mock, redirect_stdout(StringIO()):
+
+                    smartassist_main.resume_existing_conversation()
+
+                load_mock.assert_called_once_with(conversation_id)
+
+                diagnostic_mock.assert_called_once_with(
+                    *extra_args,
+                    conversation
+                )
+
+    def test_resume_rejects_invalid_conversation_id(self):
+        with patch(
+            "builtins.input",
+            return_value="INVALID-ID"
+        ), patch.object(
+            smartassist_main,
+            "load_conversation",
+            side_effect=smartassist_main.ConversationStateError(
+                "Invalid conversation ID."
+            )
+        ), redirect_stdout(StringIO()) as output:
+
+            smartassist_main.resume_existing_conversation()
+
+        self.assertIn(
+            "Unable to load the saved conversation.",
+            output.getvalue()
+        )
+
+    def test_resume_handles_missing_conversation_file(self):
+        with patch(
+            "builtins.input",
+            return_value="CONV-000000000000"
+        ), patch.object(
+            smartassist_main,
+            "load_conversation",
+            side_effect=FileNotFoundError
+        ), redirect_stdout(StringIO()) as output:
+
+            smartassist_main.resume_existing_conversation()
+
+        self.assertIn(
+            "No saved conversation was found",
+            output.getvalue()
+        )
+
+    def test_resume_rejects_closed_conversations(self):
+        for status in ("completed", "handed_off"):
+            with self.subTest(status=status):
+                conversation = create_conversation(
+                    intent="app_control",
+                    matched_channels=["app_control"]
+                )
+
+                conversation["status"] = status
+
+                with patch(
+                    "builtins.input",
+                    return_value=conversation["conversation_id"]
+                ), patch.object(
+                    smartassist_main,
+                    "load_conversation",
+                    return_value=conversation
+                ), patch.object(
+                    smartassist_main,
+                    "run_app_control_diagnostic"
+                ) as diagnostic_mock, redirect_stdout(StringIO()) as output:
+
+                    smartassist_main.resume_existing_conversation()
+
+                diagnostic_mock.assert_not_called()
+
+                self.assertIn(
+                    "This conversation cannot be resumed.",
+                    output.getvalue()
+                )
+
+    def test_main_menu_resume_option_calls_resume_controller(self):
+        with patch(
+            "builtins.input",
+            return_value="3"
+        ), patch.object(
+            smartassist_main,
+            "resume_existing_conversation"
+        ) as resume_mock, redirect_stdout(StringIO()):
+
+            smartassist_main.main()
+
+        resume_mock.assert_called_once()
 
 if __name__ == "__main__":
     unittest.main()

@@ -11,6 +11,9 @@ from conversation_state import (
     record_question_asked,
     save_conversation,
     validate_information_keys,
+    transition_conversation_status,
+    load_conversation,
+    ConversationStateError,
 )
 
 # SmartAssist AI
@@ -198,42 +201,70 @@ def run_voice_diagnostic(assistant, conversation=None):
 
     diagnostic_answers = {}
 
-    # Question 1: App control
-    print("\nQ1. Does the device work in the Sternet Smart app?")
-    print("1. Yes")
-    print("2. No")
-    print("3. Not sure")
-
-    record_live_conversation_question(
-        conversation,
-        "app_control_works"
+    saved_answers = (
+        conversation.get("known_facts", {})
+        if conversation is not None
+        else {}
     )
 
-    app_choice = input("Enter choice (1-3): ").strip()
+        # Question 1: App control
+    saved_app_control = saved_answers.get("app_control_works")
 
-    app_options = {
-        "1": True,
-        "2": False,
-        "3": None
+    app_control_options = {
+        "Yes": True,
+        "No": False,
+        "Not sure": None
     }
 
-    if app_choice not in app_options:
-        print("Invalid selection. Please restart the program.")
-        return
+    if saved_app_control is not None:
+        if saved_app_control not in app_control_options:
+            raise ValueError(
+                "Stored app-control answer is invalid."
+            )
 
-    app_control = app_options[app_choice]
+        app_control = app_control_options[saved_app_control]
 
-    diagnostic_answers["app_control_works"] = (
-        "Yes" if app_control is True
-        else "No" if app_control is False
-        else "Not sure"
-    )
+        print(
+            "\nQ1. Previously recorded app-control status:",
+            saved_app_control
+        )
 
-    record_live_conversation_answer(
-        conversation,
-        "app_control_works",
-        diagnostic_answers["app_control_works"]
-    )
+        diagnostic_answers["app_control_works"] = saved_app_control
+
+    else:
+        print("\nQ1. Does the device work in the Sternet Smart app?")
+        print("1. Yes")
+        print("2. No")
+        print("3. Not sure")
+
+        record_live_conversation_question(
+            conversation,
+            "app_control_works"
+        )
+
+        app_choice = input("Enter choice (1-3): ").strip()
+
+        app_input_options = {
+            "1": ("Yes", True),
+            "2": ("No", False),
+            "3": ("Not sure", None)
+        }
+
+        selected_answer = app_input_options.get(app_choice)
+
+        if selected_answer is None:
+            print("Invalid selection. Please restart the program.")
+            return
+
+        saved_app_control, app_control = selected_answer
+
+        diagnostic_answers["app_control_works"] = saved_app_control
+
+        record_live_conversation_answer(
+            conversation,
+            "app_control_works",
+            saved_app_control
+        )
 
     if app_control is not True:
 
@@ -245,38 +276,49 @@ def run_voice_diagnostic(assistant, conversation=None):
         )
 
     else:
-        # Question 2: Account eligibility
-        print("\nQ2. What type of Sternet Smart account do you use?")
-        print("1. Registered account")
-        print("2. Guest login")
-        print("3. Not sure")
+                # Question 2: Account eligibility
+        account_type = saved_answers.get("account_type")
 
-        record_live_conversation_question(
-            conversation,
-            "account_type"
-        )
+        if account_type is not None:
+            if account_type not in ("registered", "guest", "unknown"):
+                raise ValueError(
+                    "Stored account-type answer is invalid."
+                )
 
-        account_choice = input("Enter choice (1-3): ").strip()
+            print("\nQ2. Previously recorded account type:", account_type)
 
-        account_options = {
-            "1": "registered",
-            "2": "guest",
-            "3": "unknown"
-        }
+        else:
+            print("\nQ2. What type of Sternet Smart account do you use?")
+            print("1. Registered account")
+            print("2. Guest login")
+            print("3. Not sure")
 
-        account_type = account_options.get(account_choice)
+            record_live_conversation_question(
+                conversation,
+                "account_type"
+            )
 
-        if account_type is None:
-            print("Invalid selection. Please restart the program.")
-            return
+            account_choice = input("Enter choice (1-3): ").strip()
+
+            account_options = {
+                "1": "registered",
+                "2": "guest",
+                "3": "unknown"
+            }
+
+            account_type = account_options.get(account_choice)
+
+            if account_type is None:
+                print("Invalid selection. Please restart the program.")
+                return
+
+            record_live_conversation_answer(
+                conversation,
+                "account_type",
+                account_type
+            )
 
         diagnostic_answers["account_type"] = account_type
-
-        record_live_conversation_answer(
-            conversation,
-            "account_type",
-            account_type
-        )
 
         if account_type != "registered":
 
@@ -288,33 +330,48 @@ def run_voice_diagnostic(assistant, conversation=None):
             )
 
         else:
-            # Question 3: Exact cloud status
-            print("\nQ3. What cloud status does the Sternet Smart app show?")
+                       # Question 3: Exact cloud status
+            cloud_status = saved_answers.get("cloud_status")
 
-            for number, status in CLOUD_STATUS_OPTIONS.items():
-                print(f"{number}. {status}")
+            if cloud_status is not None:
+                if cloud_status not in CLOUD_STATUS_OPTIONS.values():
+                    raise ValueError(
+                        "Stored cloud-status answer is invalid."
+                    )
 
-            record_live_conversation_question(
-                conversation,
-                "cloud_status"
-            )
+                print(
+                    "\nQ3. Previously recorded cloud status:",
+                    cloud_status
+                )
 
-            cloud_choice = input("Enter choice (1-5): ").strip()
+            else:
+                print(
+                    "\nQ3. What cloud status does the Sternet Smart app show?"
+                )
 
-            cloud_status = CLOUD_STATUS_OPTIONS.get(cloud_choice)
+                for number, status in CLOUD_STATUS_OPTIONS.items():
+                    print(f"{number}. {status}")
 
-            if cloud_status is None:
-                print("Invalid selection. Please restart the program.")
-                return
+                record_live_conversation_question(
+                    conversation,
+                    "cloud_status"
+                )
+
+                cloud_choice = input("Enter choice (1-5): ").strip()
+
+                cloud_status = CLOUD_STATUS_OPTIONS.get(cloud_choice)
+
+                if cloud_status is None:
+                    print("Invalid selection. Please restart the program.")
+                    return
+
+                record_live_conversation_answer(
+                    conversation,
+                    "cloud_status",
+                    cloud_status
+                )
 
             diagnostic_answers["cloud_status"] = cloud_status
-
-
-            record_live_conversation_answer(
-                conversation,
-                "cloud_status",
-                cloud_status
-            )
 
             response = get_voice_control_action(
                 app_control,
@@ -583,86 +640,130 @@ def run_app_control_diagnostic(conversation=None):
 
     print("\n--- APP CONTROL DIAGNOSTICS ---")
 
-    # Question 1: Number of affected devices
-    print("\nQ1. How many devices are affected?")
-    print("1. Only one device")
-    print("2. Multiple devices")
-
-    record_live_conversation_question(
-        conversation,
-        "affected_devices"
+        # Question 1: Number of affected devices
+    saved_answers = (
+        conversation.get("known_facts", {})
+        if conversation is not None
+        else {}
     )
 
-    device_choice = input("Enter choice (1-2): ").strip()
+    affected_devices = saved_answers.get("affected_devices")
 
-    affected_devices = {
-        "1": "one",
-        "2": "multiple"
-    }.get(device_choice)
+    if affected_devices is not None:
+        if affected_devices not in ("one", "multiple"):
+            raise ValueError(
+                "Stored affected-device answer is invalid."
+            )
 
-    if affected_devices is None:
-        print("Invalid choice. Please restart the program.")
-        return
+        print(
+            "\nQ1. Previously recorded affected devices:",
+            affected_devices
+        )
 
-    record_live_conversation_answer(
-        conversation,
-        "affected_devices",
-        affected_devices
-    )
+    else:
+        print("\nQ1. How many devices are affected?")
+        print("1. Only one device")
+        print("2. Multiple devices")
 
-    # Question 2: 2.4 GHz home Wi-Fi
-    print("\nQ2. Is your device connected to the 2.4 GHz home Wi-Fi?")
-    print("1. Yes")
-    print("2. No")
-    print("3. Not sure")
+        record_live_conversation_question(
+            conversation,
+            "affected_devices"
+        )
 
-    record_live_conversation_question(
-        conversation,
-        "2.4GHz_home_wifi"
-    )
+        device_choice = input("Enter choice (1-2): ").strip()
 
-    wifi_choice = input("Enter choice (1-3): ").strip()
+        affected_devices = {
+            "1": "one",
+            "2": "multiple"
+        }.get(device_choice)
 
-    wifi_status = {
-        "1": "yes",
-        "2": "no",
-        "3": "unknown"
-    }.get(wifi_choice)
+        if affected_devices is None:
+            print("Invalid choice. Please restart the program.")
+            return
 
-    if wifi_status is None:
-        print("Invalid choice. Please restart the program.")
-        return
+        record_live_conversation_answer(
+            conversation,
+            "affected_devices",
+            affected_devices
+        )
 
-    record_live_conversation_answer(
-        conversation,
-        "2.4GHz_home_wifi",
-        wifi_status
-    )
+        # Question 2: 2.4 GHz home Wi-Fi
+    wifi_status = saved_answers.get("2.4GHz_home_wifi")
 
-    # Question 3: Exact cloud status reported by the customer
-    print("\nQ3. What cloud status does the Sternet Smart app show?")
+    if wifi_status is not None:
+        if wifi_status not in ("yes", "no", "unknown"):
+            raise ValueError(
+                "Stored Wi-Fi answer is invalid."
+            )
 
-    for number, status in CLOUD_STATUS_OPTIONS.items():
-        print(f"{number}. {status}")
+        print("\nQ2. Previously recorded 2.4 GHz Wi-Fi status:", wifi_status)
 
-    record_live_conversation_question(
-        conversation,
+    else:
+        print("\nQ2. Is your device connected to the 2.4 GHz home Wi-Fi?")
+        print("1. Yes")
+        print("2. No")
+        print("3. Not sure")
+
+        record_live_conversation_question(
+            conversation,
+            "2.4GHz_home_wifi"
+        )
+
+        wifi_choice = input("Enter choice (1-3): ").strip()
+
+        wifi_status = {
+            "1": "yes",
+            "2": "no",
+            "3": "unknown"
+        }.get(wifi_choice)
+
+        if wifi_status is None:
+            print("Invalid choice. Please restart the program.")
+            return
+
+        record_live_conversation_answer(
+            conversation,
+            "2.4GHz_home_wifi",
+            wifi_status
+        )
+
+        # Question 3: Exact cloud status reported by the customer
+    cloud_status = saved_answers.get(
         "customer_reported_cloud_status"
     )
 
-    cloud_choice = input("Enter choice (1-5): ").strip()
+    if cloud_status is not None:
+        if cloud_status not in CLOUD_STATUS_OPTIONS.values():
+            raise ValueError(
+                "Stored cloud-status answer is invalid."
+            )
 
-    cloud_status = CLOUD_STATUS_OPTIONS.get(cloud_choice)
+        print("\nQ3. Previously recorded cloud status:", cloud_status)
 
-    if cloud_status is None:
-        print("Invalid choice. Please restart the program.")
-        return
+    else:
+        print("\nQ3. What cloud status does the Sternet Smart app show?")
 
-    record_live_conversation_answer(
-        conversation,
-        "customer_reported_cloud_status",
-        cloud_status
-    )
+        for number, status in CLOUD_STATUS_OPTIONS.items():
+            print(f"{number}. {status}")
+
+        record_live_conversation_question(
+            conversation,
+            "customer_reported_cloud_status"
+        )
+
+        cloud_choice = input("Enter choice (1-5): ").strip()
+
+        cloud_status = CLOUD_STATUS_OPTIONS.get(cloud_choice)
+
+        if cloud_status is None:
+            print("Invalid choice. Please restart the program.")
+            return
+
+        record_live_conversation_answer(
+            conversation,
+            "customer_reported_cloud_status",
+            cloud_status
+        )
 
     # Run the deterministic diagnostic engine
     response = get_app_control_action(
@@ -702,38 +803,57 @@ def run_remote_control_diagnostic(conversation=None):
 
     diagnostic_answers = {}
 
-    # Question 1: In-home control
-    print("\nQ1. Can you control the light while connected to home Wi-Fi?")
-    print("1. Yes")
-    print("2. No")
-    print("3. Not sure")
-
-    record_live_conversation_question(
-        conversation,
-        "in_home_control"
+    saved_answers = (
+        conversation.get("known_facts", {})
+        if conversation is not None
+        else {}
     )
 
-    home_choice = input("Enter choice (1-3): ").strip()
+        # Question 1: In-home control
+    home_status = saved_answers.get("in_home_control")
 
-    home_options = {
-        "1": "yes",
-        "2": "no",
-        "3": "unknown"
-    }
+    if home_status is not None:
+        if home_status not in ("yes", "no", "unknown"):
+            raise ValueError(
+                "Stored in-home control answer is invalid."
+            )
 
-    home_status = home_options.get(home_choice)
+        print("\nQ1. Previously recorded in-home control:", home_status)
 
-    if home_status is None:
-        print("Invalid selection. Please restart the program.")
-        return
+    else:
+        print(
+            "\nQ1. Can you control the light while connected to home Wi-Fi?"
+        )
+        print("1. Yes")
+        print("2. No")
+        print("3. Not sure")
+
+        record_live_conversation_question(
+            conversation,
+            "in_home_control"
+        )
+
+        home_choice = input("Enter choice (1-3): ").strip()
+
+        home_options = {
+            "1": "yes",
+            "2": "no",
+            "3": "unknown"
+        }
+
+        home_status = home_options.get(home_choice)
+
+        if home_status is None:
+            print("Invalid selection. Please restart the program.")
+            return
+
+        record_live_conversation_answer(
+            conversation,
+            "in_home_control",
+            home_status
+        )
 
     diagnostic_answers["in_home_control"] = home_status
-
-    record_live_conversation_answer(
-        conversation,
-        "in_home_control",
-        home_status
-    )
 
     # If home control also fails, diagnose that path first.
     if home_status != "yes":
@@ -745,38 +865,54 @@ def run_remote_control_diagnostic(conversation=None):
         )
 
     else:
-        # Question 2: Away-from-home control
-        print("\nQ2. Can you control the light when away from home?")
-        print("1. Yes")
-        print("2. No")
-        print("3. Not sure")
-
-        record_live_conversation_question(
-            conversation,
+                # Question 2: Away-from-home control
+        away_status = saved_answers.get(
             "away_from_home_control"
         )
 
-        away_choice = input("Enter choice (1-3): ").strip()
+        if away_status is not None:
+            if away_status not in ("yes", "no", "unknown"):
+                raise ValueError(
+                    "Stored away-from-home answer is invalid."
+                )
 
-        away_options = {
-            "1": "yes",
-            "2": "no",
-            "3": "unknown"
-        }
+            print(
+                "\nQ2. Previously recorded away-from-home control:",
+                away_status
+            )
 
-        away_status = away_options.get(away_choice)
+        else:
+            print("\nQ2. Can you control the light when away from home?")
+            print("1. Yes")
+            print("2. No")
+            print("3. Not sure")
 
-        if away_status is None:
-            print("Invalid selection. Please restart the program.")
-            return
+            record_live_conversation_question(
+                conversation,
+                "away_from_home_control"
+            )
+
+            away_choice = input("Enter choice (1-3): ").strip()
+
+            away_options = {
+                "1": "yes",
+                "2": "no",
+                "3": "unknown"
+            }
+
+            away_status = away_options.get(away_choice)
+
+            if away_status is None:
+                print("Invalid selection. Please restart the program.")
+                return
+
+            record_live_conversation_answer(
+                conversation,
+                "away_from_home_control",
+                away_status
+            )
 
         diagnostic_answers["away_from_home_control"] = away_status
-
-        record_live_conversation_answer(
-            conversation,
-            "away_from_home_control",
-            away_status
-        )
 
         if away_status != "no":
 
@@ -788,29 +924,45 @@ def run_remote_control_diagnostic(conversation=None):
 
         else:
             # Question 3: Exact customer-reported cloud status
-            print("\nQ3. What cloud status does the Sternet Smart app show?")
+            cloud_status = saved_answers.get("cloud_status")
 
-            for number, status in CLOUD_STATUS_OPTIONS.items():
-                print(f"{number}. {status}")
+            if cloud_status is not None:
+                if cloud_status not in CLOUD_STATUS_OPTIONS.values():
+                    raise ValueError(
+                        "Stored cloud-status answer is invalid."
+                    )
 
-            record_live_conversation_question(
-                conversation,
-                "cloud_status"
-            )
+                print(
+                    "\nQ3. Previously recorded cloud status:",
+                    cloud_status
+                )
 
-            cloud_choice = input("Enter choice (1-5): ").strip()
+            else:
+                print(
+                    "\nQ3. What cloud status does the Sternet Smart app show?"
+                )
 
-            cloud_status = CLOUD_STATUS_OPTIONS.get(cloud_choice)
+                for number, status in CLOUD_STATUS_OPTIONS.items():
+                    print(f"{number}. {status}")
 
-            if cloud_status is None:
-                print("Invalid selection. Please restart the program.")
-                return
+                record_live_conversation_question(
+                    conversation,
+                    "cloud_status"
+                )
 
-            record_live_conversation_answer(
-                conversation,
-                "cloud_status",
-                cloud_status
-            )
+                cloud_choice = input("Enter choice (1-5): ").strip()
+
+                cloud_status = CLOUD_STATUS_OPTIONS.get(cloud_choice)
+
+                if cloud_status is None:
+                    print("Invalid selection. Please restart the program.")
+                    return
+
+                record_live_conversation_answer(
+                    conversation,
+                    "cloud_status",
+                    cloud_status
+                )
 
             diagnostic_answers["cloud_status"] = cloud_status
 
@@ -956,124 +1108,204 @@ def run_pairing_diagnostic(conversation=None):
 
     diagnostic_answers = {}
 
+    saved_answers = (
+        conversation.get("known_facts", {})
+        if conversation is not None
+        else {}
+    )
+
     answer_options = {
         "1": "yes",
         "2": "no",
         "3": "unknown"
     }
 
-    # Question 1: Home Wi-Fi band
-    print("\nQ1. Is a 2.4 GHz home Wi-Fi network available?")
-    print("1. Yes")
-    print("2. No")
-    print("3. Not sure")
-
-    record_live_conversation_question(
-        conversation,
+        # Question 1: Home Wi-Fi band
+    wifi_24ghz = saved_answers.get(
         "2.4 GHz home Wi-Fi available"
     )
 
-    wifi_choice = input("Enter choice (1-3): ").strip()
-    wifi_24ghz = answer_options.get(wifi_choice)
+    if wifi_24ghz is not None:
+        if wifi_24ghz not in answer_options.values():
+            raise ValueError(
+                "Stored home Wi-Fi answer is invalid."
+            )
 
-    if wifi_24ghz is None:
-        print("Invalid choice. Please restart the program.")
-        return
+        print("\nQ1. Previously recorded home Wi-Fi status:", wifi_24ghz)
+
+    else:
+        print("\nQ1. Is a 2.4 GHz home Wi-Fi network available?")
+        print("1. Yes")
+        print("2. No")
+        print("3. Not sure")
+
+        record_live_conversation_question(
+            conversation,
+            "2.4 GHz home Wi-Fi available"
+        )
+
+        wifi_choice = input("Enter choice (1-3): ").strip()
+        wifi_24ghz = answer_options.get(wifi_choice)
+
+        if wifi_24ghz is None:
+            print("Invalid choice. Please restart the program.")
+            return
+
+        record_live_conversation_answer(
+            conversation,
+            "2.4 GHz home Wi-Fi available",
+            wifi_24ghz
+        )
 
     diagnostic_answers["2.4 GHz home Wi-Fi available"] = wifi_24ghz
-
-    record_live_conversation_answer(
-        conversation,
-        "2.4 GHz home Wi-Fi available",
-        wifi_24ghz
-    )
 
     wifi_secured = "unknown"
     hotspot_visible = "unknown"
     phone_connected = "unknown"
 
-    # Question 2: Home Wi-Fi security
+        # Question 2: Home Wi-Fi security
+    wifi_secured = "unknown"
+
     if wifi_24ghz == "yes":
 
-        print("\nQ2. Does your home Wi-Fi use WPA/WPA2 security?")
-        print("1. Yes")
-        print("2. No")
-        print("3. Not sure")
-
-        record_live_conversation_question(
-            conversation,
+        wifi_secured = saved_answers.get(
             "Home Wi-Fi WPA/WPA2 security"
         )
 
-        security_choice = input("Enter choice (1-3): ").strip()
-        wifi_secured = answer_options.get(security_choice)
+        if wifi_secured is not None:
+            if wifi_secured not in answer_options.values():
+                raise ValueError(
+                    "Stored Wi-Fi security answer is invalid."
+                )
 
-        if wifi_secured is None:
-            print("Invalid choice. Please restart the program.")
-            return
+            print(
+                "\nQ2. Previously recorded Wi-Fi security:",
+                wifi_secured
+            )
 
-        diagnostic_answers["Home Wi-Fi WPA/WPA2 security"] = wifi_secured
+        else:
+            print("\nQ2. Does your home Wi-Fi use WPA/WPA2 security?")
+            print("1. Yes")
+            print("2. No")
+            print("3. Not sure")
 
-        record_live_conversation_answer(
-            conversation,
-            "Home Wi-Fi WPA/WPA2 security",
-            wifi_secured
-        )
+            record_live_conversation_question(
+                conversation,
+                "Home Wi-Fi WPA/WPA2 security"
+            )
 
-    # Question 3: Device hotspot visibility
+            security_choice = input("Enter choice (1-3): ").strip()
+            wifi_secured = answer_options.get(security_choice)
+
+            if wifi_secured is None:
+                print("Invalid choice. Please restart the program.")
+                return
+
+            record_live_conversation_answer(
+                conversation,
+                "Home Wi-Fi WPA/WPA2 security",
+                wifi_secured
+            )
+
+        diagnostic_answers[
+            "Home Wi-Fi WPA/WPA2 security"
+        ] = wifi_secured
+
+        # Question 3: Device hotspot visibility
+    hotspot_visible = "unknown"
+
     if wifi_24ghz == "yes" and wifi_secured == "yes":
 
-        print("\nQ3. Can you see the temporary ST_Smart Wi-Fi hotspot?")
-        print("1. Yes")
-        print("2. No")
-        print("3. Not sure")
-
-        record_live_conversation_question(
-            conversation,
+        hotspot_visible = saved_answers.get(
             "ST_Smart hotspot visible"
         )
-        hotspot_choice = input("Enter choice (1-3): ").strip()
-        hotspot_visible = answer_options.get(hotspot_choice)
 
-        if hotspot_visible is None:
-            print("Invalid choice. Please restart the program.")
-            return
+        if hotspot_visible is not None:
+            if hotspot_visible not in answer_options.values():
+                raise ValueError(
+                    "Stored hotspot visibility answer is invalid."
+                )
 
-        diagnostic_answers["ST_Smart hotspot visible"] = hotspot_visible
+            print(
+                "\nQ3. Previously recorded ST_Smart hotspot visibility:",
+                hotspot_visible
+            )
 
-        record_live_conversation_answer(
-            conversation,
-            "ST_Smart hotspot visible",
-            hotspot_visible
-        )
+        else:
+            print("\nQ3. Can you see the temporary ST_Smart Wi-Fi hotspot?")
+            print("1. Yes")
+            print("2. No")
+            print("3. Not sure")
 
-    # Question 4: Phone-to-device connection
+            record_live_conversation_question(
+                conversation,
+                "ST_Smart hotspot visible"
+            )
+
+            hotspot_choice = input("Enter choice (1-3): ").strip()
+            hotspot_visible = answer_options.get(hotspot_choice)
+
+            if hotspot_visible is None:
+                print("Invalid choice. Please restart the program.")
+                return
+
+            record_live_conversation_answer(
+                conversation,
+                "ST_Smart hotspot visible",
+                hotspot_visible
+            )
+
+        diagnostic_answers[
+            "ST_Smart hotspot visible"
+        ] = hotspot_visible
+
+        # Question 4: Phone-to-device connection
+    phone_connected = "unknown"
+
     if hotspot_visible == "yes":
 
-        print("\nQ4. Has your phone connected to ST_Smart when prompted?")
-        print("1. Yes")
-        print("2. No")
-        print("3. Not sure")
-
-        record_live_conversation_question(
-            conversation,
+        phone_connected = saved_answers.get(
             "Phone connected to ST_Smart"
         )
 
-        connection_choice = input("Enter choice (1-3): ").strip()
-        phone_connected = answer_options.get(connection_choice)
+        if phone_connected is not None:
+            if phone_connected not in answer_options.values():
+                raise ValueError(
+                    "Stored phone-connection answer is invalid."
+                )
 
-        if phone_connected is None:
-            print("Invalid choice. Please restart the program.")
-            return
+            print(
+                "\nQ4. Previously recorded phone connection:",
+                phone_connected
+            )
 
-        diagnostic_answers["Phone connected to ST_Smart"] = phone_connected
+        else:
+            print("\nQ4. Has your phone connected to ST_Smart when prompted?")
+            print("1. Yes")
+            print("2. No")
+            print("3. Not sure")
 
-        record_live_conversation_answer(
-            conversation,
-            "Phone connected to ST_Smart",
-            phone_connected
-        )
+            record_live_conversation_question(
+                conversation,
+                "Phone connected to ST_Smart"
+            )
+
+            connection_choice = input("Enter choice (1-3): ").strip()
+            phone_connected = answer_options.get(connection_choice)
+
+            if phone_connected is None:
+                print("Invalid choice. Please restart the program.")
+                return
+
+            record_live_conversation_answer(
+                conversation,
+                "Phone connected to ST_Smart",
+                phone_connected
+            )
+
+        diagnostic_answers[
+            "Phone connected to ST_Smart"
+        ] = phone_connected
 
     # Run the pairing diagnostic engine
     response = get_pairing_action(
@@ -1146,9 +1378,10 @@ def sanitize_support_answer(question, answer):
 def persist_conversation_with_support_case(
     conversation,
     diagnostic_answers,
-    case_id
+    case_id,
+    final_status
 ):
-    """Save missing answers and link the support case."""
+    """Save diagnostic answers, link the case and update lifecycle."""
 
     for question, answer in diagnostic_answers.items():
         normalized_question = validate_information_keys([question])[0]
@@ -1169,6 +1402,12 @@ def persist_conversation_with_support_case(
         )
 
     conversation["case_id"] = case_id
+
+    # Transition only after all diagnostic answers are recorded.
+    transition_conversation_status(
+        conversation,
+        final_status
+    )
 
     save_conversation(
         conversation,
@@ -1411,10 +1650,17 @@ def run_support_handoff(
 
         if conversation is not None:
             try:
+                final_status = (
+                    "handed_off"
+                    if summary["support_follow_up_required"]
+                    else "completed"
+                )
+
                 persist_conversation_with_support_case(
                     conversation,
                     diagnostic_answers,
-                    summary["case_id"]
+                    summary["case_id"],
+                    final_status
                 )
                 print("\nConversation saved successfully:")
                 print(conversation["conversation_id"])
@@ -1604,17 +1850,77 @@ def run_critical_safety_handoff(customer_message):
 
     return summary
 
+def resume_existing_conversation():
+    """Load an active conversation and resume its diagnostic workflow."""
+
+    print("\n--- RESUME EXISTING CONVERSATION ---")
+
+    conversation_id = input(
+        "Enter your conversation ID: "
+    ).strip()
+
+    if not conversation_id:
+        print("Conversation ID cannot be empty.")
+        return
+
+    try:
+        conversation = load_conversation(conversation_id)
+
+    except FileNotFoundError:
+        print("\nNo saved conversation was found with that ID.")
+        return
+
+    except (ConversationStateError, json.JSONDecodeError, OSError) as error:
+        print("\nUnable to load the saved conversation.")
+        print("Error:", error)
+        return
+
+    if conversation["status"] != "active":
+        print(
+            "\nThis conversation cannot be resumed."
+        )
+        print("Current status:", conversation["status"])
+        return
+
+    print("\nConversation loaded successfully.")
+    print("Conversation ID:", conversation["conversation_id"])
+    print("Original intent:", conversation["intent"])
+
+    intent = conversation["intent"]
+
+    if intent == "app_control":
+        run_app_control_diagnostic(conversation)
+
+    elif intent == "cloud_remote_control":
+        run_remote_control_diagnostic(conversation)
+
+    elif intent == "alexa_voice_control":
+        run_voice_diagnostic("alexa", conversation)
+
+    elif intent == "google_home_voice_control":
+        run_voice_diagnostic("google home", conversation)
+
+    elif intent == "pairing_setup":
+        run_pairing_diagnostic(conversation)
+
+    else:
+        print(
+            "\nThis conversation does not have a supported "
+            "diagnostic workflow for resumption."
+        )
+
 def main():
     print("=" * 55)
     print("                 SMARTASSIST AI")
     print("       Smart Lighting Diagnostic Assistant")
     print("=" * 55)
 
-    print("\nFIRST: How would you like to report your issue?")
+    print("\nFIRST: What would you like to do?")
     print("1. Describe my problem in normal language (AI assistance)")
     print("2. Select an issue from the traditional menu")
+    print("3. Resume an existing conversation")
 
-    reporting_choice = input("\nChoose option 1 or 2: ").strip()
+    reporting_choice = input("\nChoose option 1, 2 or 3: ").strip()
 
     if reporting_choice == "1":
         customer_message = input("\nDescribe your problem: ").strip()
@@ -1706,6 +2012,10 @@ def main():
 
     elif reporting_choice == "2":
         issue_choice = None
+
+    elif reporting_choice == "3":
+        resume_existing_conversation()
+        return
 
     else:
         print("\nInvalid reporting option. Please run the program again.")
