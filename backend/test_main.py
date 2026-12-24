@@ -2633,6 +2633,156 @@ class TestSmartAssistDiagnostics(unittest.TestCase):
 
                 self.assertEqual(actual, expected)
 
+    def test_support_handoff_persists_linked_case_and_conversation_to_disk(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        conversation = create_conversation(
+            intent="app_control",
+            matched_channels=["app_control"]
+        )
+
+        original_id = conversation["conversation_id"]
+
+        diagnostic_answers = {
+            "affected_devices": "one",
+            "2.4GHz_home_wifi": "yes",
+            "customer_reported_cloud_status": "Connected / Online",
+        }
+
+        for question, answer in diagnostic_answers.items():
+            smartassist_main.record_question_asked(
+                conversation,
+                question
+            )
+
+            smartassist_main.record_answer(
+                conversation,
+                question,
+                answer,
+                "customer",
+                smartassist_main.sanitize_support_answer
+            )
+
+        actual_save_conversation = smartassist_main.save_conversation
+        actual_load_conversation = smartassist_main.load_conversation
+        actual_save_support_case = smartassist_main.save_support_case
+
+        with tempfile.TemporaryDirectory() as directory:
+            conversation_dir = Path(directory) / "conversations"
+            support_case_dir = Path(directory) / "support_cases"
+            conversation_dir.mkdir(parents=True, exist_ok=True)
+
+            def save_to_test_directory(data, sanitizer):
+                return actual_save_conversation(
+                    data,
+                    sanitizer,
+                    conversation_dir
+                )
+
+            def save_case_to_test_directory(summary):
+                return actual_save_support_case(
+                    summary,
+                    support_case_dir
+                )
+
+            with patch(
+                "builtins.input",
+                side_effect=["None", "2"]
+            ), patch.object(
+                smartassist_main,
+                "save_conversation",
+                side_effect=save_to_test_directory
+            ), patch.object(
+                smartassist_main,
+                "save_support_case",
+                side_effect=save_case_to_test_directory
+            ), redirect_stdout(StringIO()) as output:
+
+                summary = smartassist_main.run_support_handoff(
+                    "Sternet Smart app control / disabled device card",
+                    diagnostic_answers,
+                    "Approved recovery workflow.",
+                    conversation=conversation
+                )
+
+            self.assertIsNotNone(summary)
+
+            # Verify the actual support-case JSON file.
+            case_path = (
+                support_case_dir
+                / f"{summary['case_id']}.json"
+            )
+
+            self.assertTrue(case_path.is_file())
+
+            with case_path.open("r", encoding="utf-8") as file:
+                saved_case = json.load(file)
+
+            # Reload the actual conversation JSON file.
+            loaded_conversation = actual_load_conversation(
+                original_id,
+                conversation_dir
+            )
+
+        # Both records must reference the same case.
+        self.assertEqual(
+            saved_case["case_id"],
+            summary["case_id"]
+        )
+
+        self.assertEqual(
+            loaded_conversation["case_id"],
+            saved_case["case_id"]
+        )
+
+        # Both records must preserve diagnostic answers.
+        self.assertEqual(
+            saved_case["diagnostic_answers"],
+            diagnostic_answers
+        )
+
+        self.assertEqual(
+            loaded_conversation["known_facts"],
+            diagnostic_answers
+        )
+
+        # Verify final lifecycle state.
+        self.assertEqual(
+            loaded_conversation["conversation_id"],
+            original_id
+        )
+
+        self.assertEqual(
+            loaded_conversation["status"],
+            "handed_off"
+        )
+
+        self.assertEqual(
+            saved_case["resolution_status"],
+            "unresolved"
+        )
+
+        self.assertTrue(
+            saved_case["support_follow_up_required"]
+        )
+
+        self.assertEqual(
+            len(loaded_conversation["diagnostic_events"]),
+            3
+        )
+
+        self.assertIn(
+            "Support case saved successfully:",
+            output.getvalue()
+        )
+
+        self.assertIn(
+            "Conversation saved successfully:",
+            output.getvalue()
+        )
+
     def test_resume_routes_all_supported_diagnostic_workflows(self):
         scenarios = [
             ("app_control", "run_app_control_diagnostic", ()),
@@ -2671,6 +2821,577 @@ class TestSmartAssistDiagnostics(unittest.TestCase):
                     *extra_args,
                     conversation
                 )
+    def test_app_control_resumes_from_real_disk_persistence(self):
+        import tempfile
+
+        conversation = create_conversation(
+            intent="app_control",
+            matched_channels=["app_control"]
+        )
+
+        original_id = conversation["conversation_id"]
+
+        previous_answers = [
+            ("affected_devices", "one"),
+            ("2.4GHz_home_wifi", "yes"),
+        ]
+
+        for question, answer in previous_answers:
+            smartassist_main.record_question_asked(
+                conversation,
+                question
+            )
+
+            smartassist_main.record_answer(
+                conversation,
+                question,
+                answer,
+                "customer",
+                smartassist_main.sanitize_support_answer
+            )
+
+        # Keep references to the actual persistence functions.
+        actual_save = smartassist_main.save_conversation
+        actual_load = smartassist_main.load_conversation
+
+        with tempfile.TemporaryDirectory() as directory:
+
+            # Save the original conversation to a real JSON file.
+            actual_save(
+                conversation,
+                smartassist_main.sanitize_support_answer,
+                directory
+            )
+
+            def save_to_test_directory(data, sanitizer):
+                return actual_save(data, sanitizer, directory)
+
+            def load_from_test_directory(conversation_id):
+                return actual_load(conversation_id, directory)
+
+            # Resume through the actual application controller.
+            with patch(
+                "builtins.input",
+                side_effect=[
+                    original_id,
+                    "2",
+                    "None",
+                    "2",
+                ]
+            ) as mocked_input, patch.object(
+                smartassist_main,
+                "save_conversation",
+                side_effect=save_to_test_directory
+            ), patch.object(
+                smartassist_main,
+                "load_conversation",
+                side_effect=load_from_test_directory
+            ), patch.object(
+                smartassist_main,
+                "save_support_case",
+                return_value="test-case.json"
+            ), redirect_stdout(StringIO()) as output:
+
+                smartassist_main.resume_existing_conversation()
+
+            # Reload the final conversation from the actual JSON file.
+            loaded = actual_load(original_id, directory)
+
+        # Original conversation identity must survive interruption.
+        self.assertEqual(
+            loaded["conversation_id"],
+            original_id
+        )
+
+        # Previously collected answers must remain unchanged.
+        self.assertEqual(
+            loaded["known_facts"]["affected_devices"],
+            "one"
+        )
+
+        self.assertEqual(
+            loaded["known_facts"]["2.4GHz_home_wifi"],
+            "yes"
+        )
+
+        # Only cloud status should be collected after resumption.
+        self.assertEqual(
+            loaded["known_facts"]["customer_reported_cloud_status"],
+            "Disconnected / Offline (Cloud Unreachable)"
+        )
+
+        # No duplicate diagnostic events.
+        self.assertEqual(
+            len(loaded["diagnostic_events"]),
+            3
+        )
+
+        self.assertEqual(
+            len(loaded["asked_questions"]),
+            3
+        )
+
+        self.assertEqual(
+            loaded["status"],
+            "handed_off"
+        )
+
+        self.assertIsNotNone(loaded["case_id"])
+
+        self.assertIn(
+            "Conversation loaded successfully.",
+            output.getvalue()
+        )
+
+        self.assertEqual(mocked_input.call_count, 4)
+    def test_remote_control_resumes_from_real_disk_persistence(self):
+        import tempfile
+
+        conversation = create_conversation(
+            intent="cloud_remote_control",
+            matched_channels=["cloud_remote_control"]
+        )
+
+        original_id = conversation["conversation_id"]
+
+        previous_answers = [
+            ("in_home_control", "yes"),
+            ("away_from_home_control", "no"),
+        ]
+
+        for question, answer in previous_answers:
+            smartassist_main.record_question_asked(
+                conversation,
+                question
+            )
+
+            smartassist_main.record_answer(
+                conversation,
+                question,
+                answer,
+                "customer",
+                smartassist_main.sanitize_support_answer
+            )
+
+        actual_save = smartassist_main.save_conversation
+        actual_load = smartassist_main.load_conversation
+
+        with tempfile.TemporaryDirectory() as directory:
+
+            actual_save(
+                conversation,
+                smartassist_main.sanitize_support_answer,
+                directory
+            )
+
+            def save_to_test_directory(data, sanitizer):
+                return actual_save(data, sanitizer, directory)
+
+            def load_from_test_directory(conversation_id):
+                return actual_load(conversation_id, directory)
+
+            with patch(
+                "builtins.input",
+                side_effect=[
+                    original_id,
+                    "2",
+                    "None",
+                    "2",
+                ]
+            ) as mocked_input, patch.object(
+                smartassist_main,
+                "save_conversation",
+                side_effect=save_to_test_directory
+            ), patch.object(
+                smartassist_main,
+                "load_conversation",
+                side_effect=load_from_test_directory
+            ), patch.object(
+                smartassist_main,
+                "save_support_case",
+                return_value="test-case.json"
+            ), redirect_stdout(StringIO()) as output:
+
+                smartassist_main.resume_existing_conversation()
+
+            loaded = actual_load(original_id, directory)
+
+        self.assertEqual(
+            loaded["conversation_id"],
+            original_id
+        )
+
+        self.assertEqual(
+            loaded["known_facts"]["in_home_control"],
+            "yes"
+        )
+
+        self.assertEqual(
+            loaded["known_facts"]["away_from_home_control"],
+            "no"
+        )
+
+        self.assertEqual(
+            loaded["known_facts"]["cloud_status"],
+            "Disconnected / Offline (Cloud Unreachable)"
+        )
+
+        self.assertEqual(
+            len(loaded["diagnostic_events"]),
+            3
+        )
+
+        self.assertEqual(
+            len(loaded["asked_questions"]),
+            3
+        )
+
+        self.assertEqual(loaded["status"], "handed_off")
+        self.assertIsNotNone(loaded["case_id"])
+
+        self.assertIn(
+            "Conversation loaded successfully.",
+            output.getvalue()
+        )
+
+        self.assertEqual(mocked_input.call_count, 4)
+    def test_alexa_resumes_from_real_disk_persistence(self):
+        import tempfile
+
+        conversation = create_conversation(
+            intent="alexa_voice_control",
+            matched_channels=["alexa_voice_control"]
+        )
+
+        original_id = conversation["conversation_id"]
+
+        previous_answers = [
+            ("app_control_works", "Yes"),
+            ("account_type", "registered"),
+        ]
+
+        for question, answer in previous_answers:
+            smartassist_main.record_question_asked(
+                conversation,
+                question
+            )
+
+            smartassist_main.record_answer(
+                conversation,
+                question,
+                answer,
+                "customer",
+                smartassist_main.sanitize_support_answer
+            )
+
+        actual_save = smartassist_main.save_conversation
+        actual_load = smartassist_main.load_conversation
+
+        with tempfile.TemporaryDirectory() as directory:
+
+            actual_save(
+                conversation,
+                smartassist_main.sanitize_support_answer,
+                directory
+            )
+
+            def save_to_test_directory(data, sanitizer):
+                return actual_save(data, sanitizer, directory)
+
+            def load_from_test_directory(conversation_id):
+                return actual_load(conversation_id, directory)
+
+            with patch(
+                "builtins.input",
+                side_effect=[
+                    original_id,
+                    "2",
+                    "None",
+                    "2",
+                ]
+            ) as mocked_input, patch.object(
+                smartassist_main,
+                "save_conversation",
+                side_effect=save_to_test_directory
+            ), patch.object(
+                smartassist_main,
+                "load_conversation",
+                side_effect=load_from_test_directory
+            ), patch.object(
+                smartassist_main,
+                "save_support_case",
+                return_value="test-case.json"
+            ), redirect_stdout(StringIO()) as output:
+
+                smartassist_main.resume_existing_conversation()
+
+            loaded = actual_load(original_id, directory)
+
+        self.assertEqual(
+            loaded["conversation_id"],
+            original_id
+        )
+
+        self.assertEqual(
+            loaded["known_facts"]["app_control_works"],
+            "Yes"
+        )
+
+        self.assertEqual(
+            loaded["known_facts"]["account_type"],
+            "registered"
+        )
+
+        self.assertEqual(
+            loaded["known_facts"]["cloud_status"],
+            "Disconnected / Offline (Cloud Unreachable)"
+        )
+
+        self.assertEqual(
+            len(loaded["diagnostic_events"]),
+            3
+        )
+
+        self.assertEqual(
+            len(loaded["asked_questions"]),
+            3
+        )
+
+        self.assertEqual(loaded["status"], "handed_off")
+        self.assertIsNotNone(loaded["case_id"])
+
+        self.assertIn(
+            "Conversation loaded successfully.",
+            output.getvalue()
+        )
+
+        self.assertEqual(mocked_input.call_count, 4)
+
+    def test_google_home_resumes_from_real_disk_persistence(self):
+        import tempfile
+
+        conversation = create_conversation(
+            intent="google_home_voice_control",
+            matched_channels=["google_home_voice_control"]
+        )
+
+        original_id = conversation["conversation_id"]
+
+        previous_answers = [
+            ("app_control_works", "Yes"),
+            ("account_type", "registered"),
+        ]
+
+        for question, answer in previous_answers:
+            smartassist_main.record_question_asked(
+                conversation,
+                question
+            )
+
+            smartassist_main.record_answer(
+                conversation,
+                question,
+                answer,
+                "customer",
+                smartassist_main.sanitize_support_answer
+            )
+
+        actual_save = smartassist_main.save_conversation
+        actual_load = smartassist_main.load_conversation
+
+        with tempfile.TemporaryDirectory() as directory:
+
+            actual_save(
+                conversation,
+                smartassist_main.sanitize_support_answer,
+                directory
+            )
+
+            def save_to_test_directory(data, sanitizer):
+                return actual_save(data, sanitizer, directory)
+
+            def load_from_test_directory(conversation_id):
+                return actual_load(conversation_id, directory)
+
+            with patch(
+                "builtins.input",
+                side_effect=[
+                    original_id,
+                    "2",
+                    "None",
+                    "2",
+                ]
+            ) as mocked_input, patch.object(
+                smartassist_main,
+                "save_conversation",
+                side_effect=save_to_test_directory
+            ), patch.object(
+                smartassist_main,
+                "load_conversation",
+                side_effect=load_from_test_directory
+            ), patch.object(
+                smartassist_main,
+                "save_support_case",
+                return_value="test-case.json"
+            ), redirect_stdout(StringIO()) as output:
+
+                smartassist_main.resume_existing_conversation()
+
+            loaded = actual_load(original_id, directory)
+
+        self.assertEqual(
+            loaded["conversation_id"],
+            original_id
+        )
+
+        self.assertEqual(
+            loaded["known_facts"]["app_control_works"],
+            "Yes"
+        )
+
+        self.assertEqual(
+            loaded["known_facts"]["account_type"],
+            "registered"
+        )
+
+        self.assertEqual(
+            loaded["known_facts"]["cloud_status"],
+            "Disconnected / Offline (Cloud Unreachable)"
+        )
+
+        self.assertEqual(
+            len(loaded["diagnostic_events"]),
+            3
+        )
+
+        self.assertEqual(
+            len(loaded["asked_questions"]),
+            3
+        )
+
+        self.assertEqual(loaded["status"], "handed_off")
+        self.assertIsNotNone(loaded["case_id"])
+
+        self.assertIn(
+            "Conversation loaded successfully.",
+            output.getvalue()
+        )
+
+        self.assertIn(
+            "Selected assistant: Google Home",
+            output.getvalue()
+        )
+
+        self.assertEqual(mocked_input.call_count, 4)
+
+    def test_pairing_resumes_from_real_disk_persistence(self):
+        import tempfile
+
+        conversation = create_conversation(
+            intent="pairing_setup",
+            matched_channels=["pairing_setup"]
+        )
+
+        original_id = conversation["conversation_id"]
+
+        previous_answers = [
+            ("2.4 GHz home Wi-Fi available", "yes"),
+            ("Home Wi-Fi WPA/WPA2 security", "yes"),
+            ("ST_Smart hotspot visible", "yes"),
+        ]
+
+        for question, answer in previous_answers:
+            smartassist_main.record_question_asked(
+                conversation,
+                question
+            )
+
+            smartassist_main.record_answer(
+                conversation,
+                question,
+                answer,
+                "customer",
+                smartassist_main.sanitize_support_answer
+            )
+
+        actual_save = smartassist_main.save_conversation
+        actual_load = smartassist_main.load_conversation
+
+        with tempfile.TemporaryDirectory() as directory:
+
+            actual_save(
+                conversation,
+                smartassist_main.sanitize_support_answer,
+                directory
+            )
+
+            def save_to_test_directory(data, sanitizer):
+                return actual_save(data, sanitizer, directory)
+
+            def load_from_test_directory(conversation_id):
+                return actual_load(conversation_id, directory)
+
+            with patch(
+                "builtins.input",
+                side_effect=[
+                    original_id,
+                    "1",
+                    "None",
+                    "2",
+                ]
+            ) as mocked_input, patch.object(
+                smartassist_main,
+                "save_conversation",
+                side_effect=save_to_test_directory
+            ), patch.object(
+                smartassist_main,
+                "load_conversation",
+                side_effect=load_from_test_directory
+            ), patch.object(
+                smartassist_main,
+                "save_support_case",
+                return_value="test-case.json"
+            ), redirect_stdout(StringIO()) as output:
+
+                smartassist_main.resume_existing_conversation()
+
+            loaded = actual_load(original_id, directory)
+
+        self.assertEqual(
+            loaded["conversation_id"],
+            original_id
+        )
+
+        for question, answer in previous_answers:
+            self.assertEqual(
+                loaded["known_facts"][question],
+                answer
+            )
+
+        self.assertEqual(
+            loaded["known_facts"]["Phone connected to ST_Smart"],
+            "yes"
+        )
+
+        self.assertEqual(
+            len(loaded["diagnostic_events"]),
+            4
+        )
+
+        self.assertEqual(
+            len(loaded["asked_questions"]),
+            4
+        )
+
+        self.assertEqual(loaded["status"], "handed_off")
+        self.assertIsNotNone(loaded["case_id"])
+
+        self.assertIn(
+            "Conversation loaded successfully.",
+            output.getvalue()
+        )
+
+        self.assertEqual(mocked_input.call_count, 4)
 
     def test_resume_rejects_invalid_conversation_id(self):
         with patch(
