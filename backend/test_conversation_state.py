@@ -9,6 +9,7 @@ from conversation_state import (
     record_question_asked,
     get_conversation_progress,
     transition_conversation_status,
+    validate_conversation_integrity,
 )
 
 
@@ -461,6 +462,118 @@ class TestConversationPersistence(unittest.TestCase):
             "multiple",
         )
 
+    def test_failed_replace_preserves_previous_conversation(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from backend.conversation_state import (
+            save_conversation,
+            load_conversation,
+        )
+
+        self.conversation["known_facts"]["affected_devices"] = "one"
+
+        with tempfile.TemporaryDirectory() as directory:
+            save_conversation(
+                self.conversation,
+                lambda question, answer: str(answer),
+                directory,
+            )
+
+            file_path = (
+                Path(directory)
+                / f"{self.conversation['conversation_id']}.json"
+            )
+
+            temporary_path = Path(
+                str(file_path) + ".tmp"
+            )
+
+            # Attempt to update the existing conversation.
+            self.conversation["known_facts"]["affected_devices"] = "multiple"
+
+            with patch.object(
+                Path,
+                "replace",
+                side_effect=OSError("Simulated replacement failure")
+            ):
+                with self.assertRaises(OSError):
+                    save_conversation(
+                        self.conversation,
+                        lambda question, answer: str(answer),
+                        directory,
+                    )
+
+            # The previous valid conversation must remain intact.
+            loaded = load_conversation(
+                self.conversation["conversation_id"],
+                directory,
+            )
+
+            self.assertEqual(
+                loaded["known_facts"]["affected_devices"],
+                "one"
+            )
+
+            # Failed temporary files must be cleaned up.
+            self.assertFalse(temporary_path.exists())
+
+    def test_failed_json_write_preserves_previous_conversation(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from backend.conversation_state import (
+            save_conversation,
+            load_conversation,
+        )
+
+        self.conversation["known_facts"]["affected_devices"] = "one"
+
+        with tempfile.TemporaryDirectory() as directory:
+            save_conversation(
+                self.conversation,
+                lambda question, answer: str(answer),
+                directory,
+            )
+
+            file_path = (
+                Path(directory)
+                / f"{self.conversation['conversation_id']}.json"
+            )
+
+            temporary_path = Path(str(file_path) + ".tmp")
+
+            self.conversation["known_facts"]["affected_devices"] = "multiple"
+
+            def simulate_write_failure(data, file, **kwargs):
+                file.write('{"partial":')
+                raise OSError("Simulated JSON writing failure")
+
+            with patch(
+                "backend.conversation_state.json.dump",
+                side_effect=simulate_write_failure
+            ):
+                with self.assertRaises(OSError):
+                    save_conversation(
+                        self.conversation,
+                        lambda question, answer: str(answer),
+                        directory,
+                    )
+
+            loaded = load_conversation(
+                self.conversation["conversation_id"],
+                directory,
+            )
+
+            self.assertEqual(
+                loaded["known_facts"]["affected_devices"],
+                "one"
+            )
+
+            self.assertFalse(temporary_path.exists())
+
     def test_save_rejects_invalid_conversation_id(self):
         import tempfile
 
@@ -616,6 +729,206 @@ class TestConversationValidationHardening(unittest.TestCase):
                 [],
                 lambda question, answer: str(answer),
             )
+class TestConversationIntegrityValidation(unittest.TestCase):
+
+    def setUp(self):
+        self.conversation = create_conversation(
+            intent="app_control",
+            matched_channels=["app_control"],
+            missing_information=["affected_devices"]
+        )
+
+    def test_accepts_legacy_manually_populated_fact(self):
+        self.conversation["known_facts"]["affected_devices"] = "one"
+
+        self.assertTrue(
+            validate_conversation_integrity(self.conversation)
+        )
+
+    def test_rejects_duplicate_asked_questions(self):
+        self.conversation["asked_questions"] = [
+            "affected_devices",
+            "affected_devices"
+        ]
+
+        with self.assertRaises(ConversationStateError):
+            validate_conversation_integrity(self.conversation)
+
+    def test_rejects_duplicate_missing_information(self):
+        self.conversation["missing_information"] = [
+            "affected_devices",
+            "affected_devices"
+        ]
+
+        with self.assertRaises(ConversationStateError):
+            validate_conversation_integrity(self.conversation)
+
+    def test_rejects_empty_known_fact(self):
+        self.conversation["known_facts"]["affected_devices"] = "   "
+
+        with self.assertRaises(ConversationStateError):
+            validate_conversation_integrity(self.conversation)
+
+    def test_rejects_diagnostic_event_that_conflicts_with_latest_fact(self):
+        record_question_asked(
+            self.conversation,
+            "affected_devices"
+        )
+
+        record_answer(
+            self.conversation,
+            "affected_devices",
+            "one",
+            "customer",
+            lambda question, answer: str(answer)
+        )
+
+        self.conversation["known_facts"]["affected_devices"] = "multiple"
+
+        with self.assertRaises(ConversationStateError):
+            validate_conversation_integrity(self.conversation)
+
+    def test_save_rejects_conflicting_diagnostic_history(self):
+        import tempfile
+
+        from conversation_state import save_conversation
+
+        self.conversation["known_facts"]["affected_devices"] = "multiple"
+
+        self.conversation["diagnostic_events"].append({
+            "question_key": "affected_devices",
+            "answer_value": "one",
+            "answer_source": "customer",
+            "recorded_at_utc": self.conversation["created_at_utc"],
+        })
+
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(ConversationStateError):
+                save_conversation(
+                    self.conversation,
+                    lambda question, answer: str(answer),
+                    directory,
+                )
+
+    def test_load_rejects_conflicting_diagnostic_history(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from conversation_state import load_conversation
+
+        self.conversation["known_facts"]["affected_devices"] = "multiple"
+
+        self.conversation["diagnostic_events"].append({
+            "question_key": "affected_devices",
+            "answer_value": "one",
+            "answer_source": "customer",
+            "recorded_at_utc": self.conversation["created_at_utc"],
+        })
+
+        with tempfile.TemporaryDirectory() as directory:
+            file_path = (
+                Path(directory)
+                / f"{self.conversation['conversation_id']}.json"
+            )
+
+            with file_path.open("w", encoding="utf-8") as file:
+                json.dump(self.conversation, file)
+
+            with self.assertRaises(ConversationStateError):
+                load_conversation(
+                    self.conversation["conversation_id"],
+                    directory,
+                )
+
+    def test_load_rejects_malformed_json(self):
+        import tempfile
+        from pathlib import Path
+        from conversation_state import load_conversation
+
+        with tempfile.TemporaryDirectory() as directory:
+            file_path = (
+                Path(directory)
+                / f"{self.conversation['conversation_id']}.json"
+            )
+
+            file_path.write_text(
+                '{"conversation_id": "unfinished"',
+                encoding="utf-8"
+            )
+
+            with self.assertRaises(ConversationStateError):
+                load_conversation(
+                    self.conversation["conversation_id"],
+                    directory
+                )
+
+    def test_load_rejects_truncated_json(self):
+        import tempfile
+        from pathlib import Path
+        from conversation_state import load_conversation
+
+        with tempfile.TemporaryDirectory() as directory:
+            file_path = (
+                Path(directory)
+                / f"{self.conversation['conversation_id']}.json"
+            )
+
+            file_path.write_text(
+                '{"schema_version": 1, "conversation_id":',
+                encoding="utf-8"
+            )
+
+            with self.assertRaises(ConversationStateError):
+                load_conversation(
+                    self.conversation["conversation_id"],
+                    directory
+                )
+    def test_rejects_invalid_affected_devices_answer(self):
+        self.conversation["known_facts"]["affected_devices"] = "several"
+
+        with self.assertRaises(ConversationStateError):
+            validate_conversation_integrity(self.conversation)
+
+    def test_rejects_invalid_cloud_status_answer(self):
+        self.conversation["known_facts"][
+            "customer_reported_cloud_status"
+        ] = "Online-ish"
+
+        with self.assertRaises(ConversationStateError):
+            validate_conversation_integrity(self.conversation)
+
+    def test_rejects_invalid_pairing_status_answer(self):
+        conversation = create_conversation(
+            intent="pairing_setup",
+            matched_channels=["pairing_setup"]
+        )
+
+        conversation["known_facts"][
+            "2.4 GHz home Wi-Fi available"
+        ] = "maybe"
+
+        with self.assertRaises(ConversationStateError):
+            validate_conversation_integrity(conversation)
+
+    def test_accepts_unknown_non_sensitive_extension_fact(self):
+        self.conversation["known_facts"]["device_model"] = "Model A"
+
+        self.assertTrue(
+            validate_conversation_integrity(self.conversation)
+        )
+
+    def test_rejects_answered_question_in_missing_information(self):
+        self.conversation["known_facts"]["affected_devices"] = "one"
+        self.conversation["asked_questions"] = [
+            "affected_devices"
+        ]
+        self.conversation["missing_information"] = [
+            "affected_devices"
+        ]
+
+        with self.assertRaises(ConversationStateError):
+            validate_conversation_integrity(self.conversation)
 
 if __name__ == "__main__":
     unittest.main()

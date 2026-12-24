@@ -3,6 +3,7 @@ from uuid import uuid4
 import json
 import re
 from pathlib import Path
+from copy import deepcopy
 
 from gemini_intent_classifier import classify_customer_message_gemini, IntentClassificationError
 from conversation_state import (
@@ -18,6 +19,8 @@ from conversation_state import (
 
 # SmartAssist AI
 # Control-channel identification and first diagnostic workflow
+class ConversationPersistenceError(Exception):
+    """Raised when a conversation cannot be safely persisted."""
 
 ISSUE_TYPES = {
     "1": "Sternet Smart app control / disabled device card",
@@ -1415,25 +1418,48 @@ def persist_conversation_with_support_case(
     )
 
 def record_live_conversation_question(conversation, question_key):
-    """Record and save a question before waiting for the customer."""
+    """Record a question and safely roll back if persistence fails."""
 
     if conversation is None:
         return
+
+    if not isinstance(conversation, dict):
+        raise ConversationPersistenceError(
+            "Invalid conversation state."
+        )
+
+    previous_state = deepcopy(conversation)
 
     try:
         record_question_asked(conversation, question_key)
-        save_conversation(conversation, sanitize_support_answer)
+
+        save_conversation(
+            conversation,
+            sanitize_support_answer
+        )
 
     except Exception as error:
-        print("\nWarning: Conversation question could not be saved.")
-        print("Error:", error)
+        conversation.clear()
+        conversation.update(previous_state)
+
+        raise ConversationPersistenceError(
+            "Diagnostic question could not be saved. "
+            "The previous conversation state has been restored."
+        ) from error
 
 
 def record_live_conversation_answer(conversation, question_key, answer):
-    """Record and save a customer answer immediately."""
+    """Record an answer and safely roll back if persistence fails."""
 
     if conversation is None:
         return
+
+    if not isinstance(conversation, dict):
+        raise ConversationPersistenceError(
+            "Invalid conversation state."
+        )
+
+    previous_state = deepcopy(conversation)
 
     try:
         record_answer(
@@ -1443,11 +1469,21 @@ def record_live_conversation_answer(conversation, question_key, answer):
             "customer",
             sanitize_support_answer
         )
-        save_conversation(conversation, sanitize_support_answer)
+
+        save_conversation(
+            conversation,
+            sanitize_support_answer
+        )
 
     except Exception as error:
-        print("\nWarning: Conversation answer could not be saved.")
-        print("Error:", error)
+        # Restore the last known in-memory state.
+        conversation.clear()
+        conversation.update(previous_state)
+
+        raise ConversationPersistenceError(
+            "Customer answer could not be saved. "
+            "The previous conversation state has been restored."
+        ) from error
 
 def build_support_summary(
     issue_type,
@@ -1888,26 +1924,33 @@ def resume_existing_conversation():
 
     intent = conversation["intent"]
 
-    if intent == "app_control":
-        run_app_control_diagnostic(conversation)
+    try:
+        if intent == "app_control":
+            run_app_control_diagnostic(conversation)
 
-    elif intent == "cloud_remote_control":
-        run_remote_control_diagnostic(conversation)
+        elif intent == "cloud_remote_control":
+            run_remote_control_diagnostic(conversation)
 
-    elif intent == "alexa_voice_control":
-        run_voice_diagnostic("alexa", conversation)
+        elif intent == "alexa_voice_control":
+            run_voice_diagnostic("alexa", conversation)
 
-    elif intent == "google_home_voice_control":
-        run_voice_diagnostic("google home", conversation)
+        elif intent == "google_home_voice_control":
+            run_voice_diagnostic("google home", conversation)
 
-    elif intent == "pairing_setup":
-        run_pairing_diagnostic(conversation)
+        elif intent == "pairing_setup":
+            run_pairing_diagnostic(conversation)
 
-    else:
-        print(
-            "\nThis conversation does not have a supported "
-            "diagnostic workflow for resumption."
-        )
+        else:
+            print(
+                "\nThis conversation does not have a supported "
+                "diagnostic workflow for resumption."
+            )
+
+    except ConversationPersistenceError as error:
+        print("\nWARNING: Diagnostic paused.")
+        print("Customer answer could not be saved.")
+        print("Error:", error)
+        print("The last successfully saved conversation is preserved.")
 
 def main():
     print("=" * 55)
@@ -2057,32 +2100,39 @@ def main():
 
     print("\nSelected issue:", selected_issue)
 
-    # Option 1: Disabled device card / app control
-    if issue_choice == "1":
-        run_app_control_diagnostic(conversation)
+    try:
+        # Option 1: Disabled device card / app control
+        if issue_choice == "1":
+            run_app_control_diagnostic(conversation)
 
-    # Option 2: Cloud remote control
-    elif issue_choice == "2":
-        run_remote_control_diagnostic(conversation)
+        # Option 2: Cloud remote control
+        elif issue_choice == "2":
+            run_remote_control_diagnostic(conversation)
 
-    # Option 3: Alexa
-    elif issue_choice == "3":
-        run_voice_diagnostic("alexa", conversation)
+        # Option 3: Alexa
+        elif issue_choice == "3":
+            run_voice_diagnostic("alexa", conversation)
 
-    # Option 4: Google Home
-    elif issue_choice == "4":
-        run_voice_diagnostic("google home", conversation)
+        # Option 4: Google Home
+        elif issue_choice == "4":
+            run_voice_diagnostic("google home", conversation)
 
-    # Option 5: Device pairing
-    elif issue_choice == "5":
-        run_pairing_diagnostic(conversation)
+        # Option 5: Device pairing
+        elif issue_choice == "5":
+            run_pairing_diagnostic(conversation)
 
-    # Option 6: Unclear or multiple issues
-    elif issue_choice == "6":
-        print("\nCLARIFICATION REQUIRED")
-        print("Ask which control method is failing:")
-        print("App, away-from-home control, Alexa, Google Home or pairing.")
-        print("Record multiple affected channels separately.")
+        # Option 6: Unclear or multiple issues
+        elif issue_choice == "6":
+            print("\nCLARIFICATION REQUIRED")
+            print("Ask which control method is failing:")
+            print("App, away-from-home control, Alexa, Google Home or pairing.")
+            print("Record multiple affected channels separately.")
+
+    except ConversationPersistenceError as error:
+        print("\nWARNING: Diagnostic paused.")
+        print("Customer answer could not be saved.")
+        print("Error:", error)
+        print("The last successfully saved conversation is preserved.")
 
 
 if __name__ == "__main__":

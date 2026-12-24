@@ -37,6 +37,37 @@ VALID_STATUSES = {
     "completed",
 }
 
+VALID_DIAGNOSTIC_ANSWERS = {
+    "affected_devices": {"one", "multiple"},
+
+    "2.4GHz_home_wifi": {"yes", "no", "unknown"},
+    "customer_reported_cloud_status": {
+        "Connected / Online",
+        "Disconnected / Offline (Cloud Unreachable)",
+        "Local / LAN Only",
+        "Reconnecting / Queued",
+        "Unknown / Not visible",
+    },
+
+    "in_home_control": {"yes", "no", "unknown"},
+    "away_from_home_control": {"yes", "no", "unknown"},
+    "cloud_status": {
+        "Connected / Online",
+        "Disconnected / Offline (Cloud Unreachable)",
+        "Local / LAN Only",
+        "Reconnecting / Queued",
+        "Unknown / Not visible",
+    },
+
+    "app_control_works": {"Yes", "No", "Not sure"},
+    "account_type": {"registered", "guest", "unknown"},
+
+    "2.4 GHz home Wi-Fi available": {"yes", "no", "unknown"},
+    "Home Wi-Fi WPA/WPA2 security": {"yes", "no", "unknown"},
+    "ST_Smart hotspot visible": {"yes", "no", "unknown"},
+    "Phone connected to ST_Smart": {"yes", "no", "unknown"},
+}
+
 SENSITIVE_TERMS = {
     "password",
     "passcode",
@@ -434,6 +465,144 @@ def get_conversation_progress(conversation):
         "Conversation has missing information but no available next question."
     )
 
+def validate_conversation_integrity(conversation):
+    """
+    Validate consistency between saved conversation facts,
+    question tracking and diagnostic history.
+
+    Returns True when the conversation is structurally consistent.
+    Does not modify the original conversation.
+    """
+
+    if not isinstance(conversation, dict):
+        raise ConversationStateError(
+            "Conversation must be a dictionary."
+        )
+
+    known_facts = conversation.get("known_facts")
+    missing_information = conversation.get("missing_information")
+    asked_questions = conversation.get("asked_questions")
+    diagnostic_events = conversation.get("diagnostic_events")
+
+    if not isinstance(known_facts, dict):
+        raise ConversationStateError(
+            "Invalid known-facts structure."
+        )
+
+    # Validate saved facts.
+    for question, answer in known_facts.items():
+
+        if not isinstance(question, str) or not question.strip():
+            raise ConversationStateError(
+                "Invalid known-fact question key."
+            )
+
+        if not isinstance(answer, str) or not answer.strip():
+            raise ConversationStateError(
+                "Known facts cannot contain empty answers."
+            )
+
+        allowed_answers = VALID_DIAGNOSTIC_ANSWERS.get(question)
+
+        if (
+            allowed_answers is not None
+            and answer.strip() not in allowed_answers
+        ):
+            raise ConversationStateError(
+                f"Invalid stored answer for diagnostic question: {question}."
+            )
+
+    # Validate question-tracking lists.
+    for field_name, values in (
+        ("missing_information", missing_information),
+        ("asked_questions", asked_questions),
+    ):
+
+        if not isinstance(values, list):
+            raise ConversationStateError(
+                f"Invalid {field_name} structure."
+            )
+
+        normalized = []
+
+        for question in values:
+            if not isinstance(question, str) or not question.strip():
+                raise ConversationStateError(
+                    f"Invalid question entry in {field_name}."
+                )
+
+            question = question.strip()
+
+            if question in normalized:
+                raise ConversationStateError(
+                    f"Duplicate question detected in {field_name}."
+                )
+
+            normalized.append(question)
+
+    # Reject answered questions that were explicitly tracked
+    # but still remain in missing information.
+    asked_question_keys = {
+        key.strip() for key in asked_questions
+    }
+
+    answered_missing = (
+        {key.strip() for key in known_facts}
+        & {key.strip() for key in missing_information}
+        & asked_question_keys
+    )
+
+    if answered_missing:
+        raise ConversationStateError(
+            "Answered questions cannot remain in missing information."
+        )
+
+    # Identify the latest recorded answer for each question.
+    latest_answers = {}
+
+    for event in diagnostic_events:
+
+        if not isinstance(event, dict):
+            raise ConversationStateError(
+                "Invalid diagnostic event."
+            )
+
+        question = event.get("question_key")
+        answer = event.get("answer_value")
+        source = event.get("answer_source")
+
+        if not isinstance(question, str) or not question.strip():
+            raise ConversationStateError(
+                "Invalid diagnostic event question."
+            )
+
+        if not isinstance(answer, str) or not answer.strip():
+            raise ConversationStateError(
+                "Invalid diagnostic event answer."
+            )
+
+        if source not in VALID_ANSWER_SOURCES:
+            raise ConversationStateError(
+                "Invalid diagnostic event answer source."
+            )
+
+        latest_answers[question.strip()] = answer.strip()
+
+    # Historical events must agree with the latest saved facts.
+    # Facts without historical events remain valid for legacy records.
+    for question, answer in latest_answers.items():
+
+        if question not in known_facts:
+            raise ConversationStateError(
+                "Diagnostic history has no matching known fact."
+            )
+
+        if known_facts[question].strip() != answer:
+            raise ConversationStateError(
+                "Diagnostic history conflicts with the latest known fact."
+            )
+
+    return True
 
 def save_conversation(conversation, sanitizer, output_dir=None):
     """
@@ -487,12 +656,15 @@ def save_conversation(conversation, sanitizer, output_dir=None):
             "Invalid conversation status."
         )
 
+    validate_conversation_integrity(conversation)
+
     safe_conversation = deepcopy(conversation)
 
     if not isinstance(safe_conversation["known_facts"], dict):
         raise ConversationStateError(
             "Invalid known-facts structure."
         )
+
 
     if not isinstance(safe_conversation["diagnostic_events"], list):
         raise ConversationStateError(
@@ -604,8 +776,14 @@ def load_conversation(conversation_id, input_dir=None):
             f"Conversation not found: {conversation_id}"
         )
 
-    with file_path.open("r", encoding="utf-8") as file:
-        conversation = json.load(file)
+    try:
+        with file_path.open("r", encoding="utf-8") as file:
+            conversation = json.load(file)
+
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise ConversationStateError(
+            "Stored conversation contains invalid or corrupted JSON."
+        ) from error
 
     if not isinstance(conversation, dict):
         raise ConversationStateError(
@@ -643,5 +821,5 @@ def load_conversation(conversation_id, input_dir=None):
         raise ConversationStateError(
             "Stored conversation has an invalid status."
         )
-
+    validate_conversation_integrity(conversation)
     return conversation
