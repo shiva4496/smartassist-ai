@@ -1617,6 +1617,7 @@ def save_support_case(summary, output_dir=None):
     output_dir.mkdir(parents=True, exist_ok=True)
 
     file_path = output_dir / f"{case_id}.json"
+    temporary_path = Path(str(file_path) + ".tmp")
 
     # Never overwrite an existing support case.
     if file_path.exists():
@@ -1624,13 +1625,397 @@ def save_support_case(summary, output_dir=None):
             f"Support case already exists: {case_id}"
         )
 
-    with file_path.open("w", encoding="utf-8") as file:
-        json.dump(summary, file, indent=4, ensure_ascii=False)
-        file.write("\n")
+    try:
+        with temporary_path.open("w", encoding="utf-8") as file:
+            json.dump(
+                summary,
+                file,
+                indent=4,
+                ensure_ascii=False
+            )
+            file.write("\n")
+
+        temporary_path.replace(file_path)
+
+    finally:
+        if temporary_path.exists():
+            temporary_path.unlink()
 
     return file_path
 
+def load_support_case(case_id, input_dir=None):
+    """Load and validate an existing support-case JSON record."""
 
+    if not isinstance(case_id, str) or not re.fullmatch(
+        r"SA-[A-F0-9]{8}", case_id
+    ):
+        raise ValueError("Invalid support case ID.")
+
+    directory = (
+        Path(input_dir)
+        if input_dir is not None
+        else Path(__file__).resolve().parent / "support_cases"
+    )
+
+    file_path = directory / f"{case_id}.json"
+
+    if not file_path.is_file():
+        raise FileNotFoundError(
+            f"Support case not found: {case_id}"
+        )
+
+    try:
+        with file_path.open("r", encoding="utf-8") as file:
+            summary = json.load(file)
+
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise ValueError(
+            "Support case contains invalid or corrupted JSON."
+        ) from error
+
+    if not isinstance(summary, dict):
+        raise ValueError("Invalid support case structure.")
+
+    if summary.get("case_id") != case_id:
+        raise ValueError("Support case ID mismatch.")
+
+    required_fields = {
+        "created_at_utc",
+        "issue_type",
+        "diagnostic_answers",
+        "recommended_next_action",
+        "action_attempted",
+        "resolution_status",
+        "case_status",
+        "support_follow_up_required",
+    }
+
+    if not required_fields.issubset(summary):
+        raise ValueError("Support case is missing required fields.")
+
+    if not isinstance(summary["diagnostic_answers"], dict):
+        raise ValueError("Invalid support-case diagnostic answers.")
+
+    # Linkage metadata is optional for legacy support cases.
+    conversation_id = summary.get("conversation_id")
+
+    if conversation_id is not None:
+        if not isinstance(conversation_id, str) or not re.fullmatch(
+            r"CONV-[A-F0-9]{12}", conversation_id
+        ):
+            raise ValueError("Invalid support-case conversation ID.")
+
+    linkage_status = summary.get("linkage_status")
+
+    if linkage_status is not None:
+        if linkage_status not in {"pending", "linked"}:
+            raise ValueError("Invalid support-case linkage status.")
+
+        if conversation_id is None:
+            raise ValueError(
+                "Linkage status requires a conversation ID."
+            )
+
+    return summary
+
+def list_pending_support_cases(input_dir=None):
+    """Return IDs of valid support cases awaiting conversation linkage."""
+
+    directory = (
+        Path(input_dir)
+        if input_dir is not None
+        else Path(__file__).resolve().parent / "support_cases"
+    )
+
+    if not directory.exists():
+        return []
+
+    if not directory.is_dir():
+        raise ValueError("Support-case path must be a directory.")
+
+    pending_ids = []
+
+    for file_path in sorted(directory.glob("SA-*.json")):
+        case_id = file_path.stem
+
+        if not re.fullmatch(r"SA-[A-F0-9]{8}", case_id):
+            continue
+
+        # Use the existing loader to validate every candidate.
+        summary = load_support_case(case_id, directory)
+
+        if summary.get("linkage_status") == "pending":
+            pending_ids.append(case_id)
+
+    return pending_ids
+
+def recover_all_pending_support_cases(
+    support_case_dir=None,
+    conversation_dir=None
+):
+    """Recover pending support cases independently."""
+
+    directory = (
+        Path(support_case_dir)
+        if support_case_dir is not None
+        else Path(__file__).resolve().parent / "support_cases"
+    )
+
+    report = {
+        "recovered_case_ids": [],
+        "failed_cases": [],
+    }
+
+    if not directory.exists():
+        return report
+
+    if not directory.is_dir():
+        raise ValueError("Support-case path must be a directory.")
+
+    for file_path in sorted(directory.glob("SA-*.json")):
+        case_id = file_path.stem
+
+        if not re.fullmatch(r"SA-[A-F0-9]{8}", case_id):
+            continue
+
+        try:
+            summary = load_support_case(case_id, directory)
+
+            # Ignore legacy and already-linked support cases.
+            if summary.get("linkage_status") != "pending":
+                continue
+
+            recover_pending_support_case(
+                case_id,
+                directory,
+                conversation_dir
+            )
+
+            report["recovered_case_ids"].append(case_id)
+
+        except Exception as error:
+            report["failed_cases"].append({
+                "case_id": case_id,
+                "error": str(error),
+                "error_type": type(error).__name__,
+            })
+
+            # One failed record must not stop other recoveries.
+            continue
+
+    return report
+
+def mark_support_case_linked(case_id, case_path=None):
+    """Atomically mark a persisted support case as linked."""
+
+    if not isinstance(case_id, str) or not re.fullmatch(
+        r"SA-[A-F0-9]{8}", case_id
+    ):
+        raise ValueError("Invalid support case ID.")
+
+    if case_path is None:
+        case_path = (
+            Path(__file__).resolve().parent
+            / "support_cases"
+            / f"{case_id}.json"
+        )
+    else:
+        case_path = Path(case_path)
+
+    if case_path.name != f"{case_id}.json":
+        raise ValueError("Support case path does not match its ID.")
+
+    if not case_path.is_file():
+        raise FileNotFoundError(
+            f"Support case not found: {case_id}"
+        )
+
+    with case_path.open("r", encoding="utf-8") as file:
+        summary = json.load(file)
+
+    if not isinstance(summary, dict):
+        raise ValueError("Invalid support case structure.")
+
+    if summary.get("case_id") != case_id:
+        raise ValueError("Support case ID mismatch.")
+
+    conversation_id = summary.get("conversation_id")
+
+    if not isinstance(conversation_id, str) or not re.fullmatch(
+        r"CONV-[A-F0-9]{12}", conversation_id
+    ):
+        raise ValueError("Invalid support case conversation ID.")
+
+    current_status = summary.get("linkage_status")
+
+    # Repeated confirmation must not modify an already linked case.
+    if current_status == "linked":
+        return case_path
+
+    if current_status != "pending":
+        raise ValueError("Support case is not awaiting linkage.")
+
+    summary["linkage_status"] = "linked"
+
+    summary["linkage_updated_at_utc"] = datetime.now(
+        timezone.utc
+    ).isoformat(timespec="seconds")
+
+    temporary_path = Path(str(case_path) + ".tmp")
+
+    try:
+        with temporary_path.open("w", encoding="utf-8") as file:
+            json.dump(
+                summary,
+                file,
+                indent=4,
+                ensure_ascii=False
+            )
+            file.write("\n")
+
+        temporary_path.replace(case_path)
+
+    finally:
+        if temporary_path.exists():
+            temporary_path.unlink()
+
+    return case_path
+
+def recover_pending_support_case(
+    case_id,
+    support_case_dir=None,
+    conversation_dir=None
+):
+    """Recover a pending support case and safely link its conversation."""
+
+    support_case = load_support_case(
+        case_id,
+        support_case_dir
+    )
+
+    conversation_id = support_case.get("conversation_id")
+
+    if not conversation_id:
+        raise ValueError(
+            "Support case has no originating conversation."
+        )
+
+    linkage_status = support_case.get("linkage_status")
+
+    if linkage_status not in {"pending", "linked"}:
+        raise ValueError("Invalid support-case linkage status.")
+
+    if not isinstance(
+        support_case.get("support_follow_up_required"),
+        bool
+    ):
+        raise ValueError(
+            "Invalid support-case follow-up status."
+        )
+
+    final_status = (
+        "handed_off"
+        if support_case["support_follow_up_required"]
+        else "completed"
+    )
+
+    conversation = load_conversation(
+        conversation_id,
+        conversation_dir
+    )
+
+    if conversation.get("case_id") not in (None, case_id):
+        raise ValueError(
+            "Conversation is already linked to another support case."
+        )
+
+    # An already linked case must match its saved conversation.
+    if linkage_status == "linked":
+        if (
+            conversation.get("case_id") != case_id
+            or conversation.get("status") != final_status
+        ):
+            raise ValueError(
+                "Linked support case and conversation are inconsistent."
+            )
+
+        return support_case
+
+    previous_state = deepcopy(conversation)
+
+    try:
+        for question, answer in support_case[
+            "diagnostic_answers"
+        ].items():
+
+            normalized_question = validate_information_keys(
+                [question]
+            )[0]
+
+            safe_answer = sanitize_support_answer(
+                question,
+                answer
+            ).strip()
+
+            existing_answer = conversation[
+                "known_facts"
+            ].get(normalized_question)
+
+            if existing_answer is not None:
+                if existing_answer.strip() != safe_answer:
+                    raise ValueError(
+                        "Support-case answer conflicts with "
+                        f"saved conversation: {normalized_question}"
+                    )
+
+                # Existing answers must not create duplicate events.
+                continue
+
+            record_answer(
+                conversation,
+                question,
+                answer,
+                "customer",
+                sanitize_support_answer
+            )
+
+        conversation["case_id"] = case_id
+
+        current_status = conversation["status"]
+
+        if current_status != final_status:
+            transition_conversation_status(
+                conversation,
+                final_status
+            )
+
+        save_conversation(
+            conversation,
+            sanitize_support_answer,
+            conversation_dir
+        )
+
+    except Exception:
+        conversation.clear()
+        conversation.update(previous_state)
+        raise
+
+    case_path = (
+        Path(support_case_dir)
+        if support_case_dir is not None
+        else Path(__file__).resolve().parent / "support_cases"
+    ) / f"{case_id}.json"
+
+    # Confirm linkage only after the conversation is safely persisted.
+    mark_support_case_linked(
+        case_id,
+        case_path
+    )
+
+    return load_support_case(
+        case_id,
+        support_case_dir
+    )
 
 def run_support_handoff(
     issue_type,
@@ -1679,32 +2064,56 @@ def run_support_handoff(
         mandatory_escalation=mandatory_escalation
     )
 
+    # Track the originating conversation for recoverable handoff.
+    if conversation is not None:
+        summary["conversation_id"] = conversation["conversation_id"]
+        summary["linkage_status"] = "pending"
+
     try:
         saved_path = save_support_case(summary)
         print("\nSupport case saved successfully:")
         print(saved_path)
 
         if conversation is not None:
-            try:
-                final_status = (
-                    "handed_off"
-                    if summary["support_follow_up_required"]
-                    else "completed"
-                )
+            final_status = (
+                "handed_off"
+                if summary["support_follow_up_required"]
+                else "completed"
+            )
 
+            try:
                 persist_conversation_with_support_case(
                     conversation,
                     diagnostic_answers,
                     summary["case_id"],
                     final_status
                 )
-                print("\nConversation saved successfully:")
-                print(conversation["conversation_id"])
 
             except Exception as error:
                 print("\nWarning: Support case was saved,")
                 print("but conversation state could not be saved.")
                 print("Error:", error)
+
+            else:
+                print("\nConversation saved successfully:")
+                print(conversation["conversation_id"])
+
+                try:
+                    mark_support_case_linked(
+                        summary["case_id"],
+                        saved_path
+                    )
+
+                except Exception as error:
+                    print(
+                        "\nWarning: Conversation was saved, "
+                        "but support-case linkage could not be confirmed."
+                    )
+                    print("The support case remains pending for recovery.")
+                    print("Error:", error)
+
+                else:
+                    print("\nSupport-case linkage confirmed.")
 
     except OSError as error:
         print("\nWarning: Support summary was generated,")

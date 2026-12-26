@@ -1980,6 +1980,750 @@ class TestSmartAssistDiagnostics(unittest.TestCase):
                 saved_data["resolution_status"],
                 "unresolved"
             )
+    def test_support_case_failed_write_leaves_no_partial_file(self):
+        from pathlib import Path
+
+        summary = build_support_summary(
+            "App control",
+            {"affected_devices": "one"},
+            "Approved recovery workflow.",
+            "Not attempted",
+            "unresolved"
+        )
+
+        with TemporaryDirectory() as temp_dir:
+            case_path = (
+                Path(temp_dir) / f"{summary['case_id']}.json"
+            )
+
+            temporary_path = Path(str(case_path) + ".tmp")
+
+            with patch(
+                "backend.main.json.dump",
+                side_effect=TypeError("Simulated serialization failure")
+            ):
+                with self.assertRaises(TypeError):
+                    save_support_case(summary, temp_dir)
+
+            self.assertFalse(case_path.exists())
+            self.assertFalse(temporary_path.exists())
+
+    def test_support_case_replace_failure_leaves_no_partial_file(self):
+        from pathlib import Path
+
+        summary = build_support_summary(
+            "App control",
+            {"affected_devices": "one"},
+            "Approved recovery workflow.",
+            "Not attempted",
+            "unresolved"
+        )
+
+        with TemporaryDirectory() as temp_dir:
+            case_path = (
+                Path(temp_dir) / f"{summary['case_id']}.json"
+            )
+
+            temporary_path = Path(str(case_path) + ".tmp")
+
+            with patch.object(
+                Path,
+                "replace",
+                side_effect=OSError("Simulated replacement failure")
+            ):
+                with self.assertRaises(OSError):
+                    save_support_case(summary, temp_dir)
+
+            self.assertFalse(case_path.exists())
+            self.assertFalse(temporary_path.exists())
+
+    def test_load_support_case_reads_saved_json(self):
+        from backend.main import load_support_case
+
+        summary = build_support_summary(
+            "Alexa voice control",
+            {"account": "registered"},
+            "Use approved Alexa workflow.",
+            "Rediscovery attempted.",
+            "unresolved"
+        )
+
+        summary["conversation_id"] = "CONV-AAAAAAAAAAAA"
+        summary["linkage_status"] = "pending"
+
+        with TemporaryDirectory() as temp_dir:
+            save_support_case(summary, temp_dir)
+
+            loaded = load_support_case(
+                summary["case_id"],
+                temp_dir
+            )
+
+        self.assertEqual(
+            loaded["case_id"],
+            summary["case_id"]
+        )
+
+        self.assertEqual(
+            loaded["conversation_id"],
+            "CONV-AAAAAAAAAAAA"
+        )
+
+        self.assertEqual(
+            loaded["linkage_status"],
+            "pending"
+        )
+
+        self.assertEqual(
+            loaded["diagnostic_answers"],
+            summary["diagnostic_answers"]
+        )
+
+    def test_list_pending_support_cases_excludes_linked_and_legacy(self):
+        from backend.main import list_pending_support_cases
+
+        pending_case = build_support_summary(
+            "App control",
+            {"affected_devices": "one"},
+            "Approved recovery workflow.",
+            "Not attempted",
+            "unresolved"
+        )
+        pending_case["conversation_id"] = "CONV-AAAAAAAAAAAA"
+        pending_case["linkage_status"] = "pending"
+
+        linked_case = build_support_summary(
+            "Alexa voice control",
+            {"account": "registered"},
+            "Approved Alexa workflow.",
+            "Rediscovery attempted.",
+            "unresolved"
+        )
+        linked_case["conversation_id"] = "CONV-BBBBBBBBBBBB"
+        linked_case["linkage_status"] = "linked"
+
+        legacy_case = build_support_summary(
+            "Google Home voice control",
+            {},
+            "Approved Google Home workflow.",
+            "Not attempted",
+            "unresolved"
+        )
+
+        with TemporaryDirectory() as temp_dir:
+            save_support_case(pending_case, temp_dir)
+            save_support_case(linked_case, temp_dir)
+            save_support_case(legacy_case, temp_dir)
+
+            pending_ids = list_pending_support_cases(temp_dir)
+
+        self.assertEqual(
+            pending_ids,
+            [pending_case["case_id"]]
+        )
+
+        self.assertNotIn(
+            linked_case["case_id"],
+            pending_ids
+        )
+
+        self.assertNotIn(
+            legacy_case["case_id"],
+            pending_ids
+        )
+    def test_batch_recovery_processes_pending_cases_independently(self):
+        from pathlib import Path
+
+        from backend.main import recover_all_pending_support_cases
+
+        conversation = create_conversation(
+            intent="app_control",
+            matched_channels=["app_control"]
+        )
+
+        valid_id = conversation["conversation_id"]
+        missing_id = "CONV-BBBBBBBBBBBB"
+
+        with TemporaryDirectory() as directory:
+            conversation_dir = Path(directory) / "conversations"
+            support_dir = Path(directory) / "support_cases"
+
+            conversation_dir.mkdir(parents=True)
+
+            smartassist_main.save_conversation(
+                conversation,
+                smartassist_main.sanitize_support_answer,
+                conversation_dir
+            )
+
+            valid_case = build_support_summary(
+                "App control",
+                {"affected_devices": "one"},
+                "Approved recovery workflow.",
+                "Not attempted",
+                "unresolved"
+            )
+
+            valid_case["conversation_id"] = valid_id
+            valid_case["linkage_status"] = "pending"
+
+            missing_case = build_support_summary(
+                "Alexa voice control",
+                {"account": "registered"},
+                "Approved Alexa workflow.",
+                "Not attempted",
+                "unresolved"
+            )
+
+            missing_case["conversation_id"] = missing_id
+            missing_case["linkage_status"] = "pending"
+
+            save_support_case(valid_case, support_dir)
+            save_support_case(missing_case, support_dir)
+
+            report = recover_all_pending_support_cases(
+                support_dir,
+                conversation_dir
+            )
+
+            recovered_conversation = (
+                smartassist_main.load_conversation(
+                    valid_id,
+                    conversation_dir
+                )
+            )
+
+            saved_valid_case = smartassist_main.load_support_case(
+                valid_case["case_id"],
+                support_dir
+            )
+
+            saved_missing_case = smartassist_main.load_support_case(
+                missing_case["case_id"],
+                support_dir
+            )
+
+        self.assertEqual(
+            report["recovered_case_ids"],
+            [valid_case["case_id"]]
+        )
+
+        self.assertEqual(
+            [
+                item["case_id"]
+                for item in report["failed_cases"]
+            ],
+            [missing_case["case_id"]]
+        )
+
+        self.assertEqual(
+            recovered_conversation["case_id"],
+            valid_case["case_id"]
+        )
+
+        self.assertEqual(
+            saved_valid_case["linkage_status"],
+            "linked"
+        )
+
+        self.assertEqual(
+            saved_missing_case["linkage_status"],
+            "pending"
+        )
+
+    def test_batch_recovery_continues_after_corrupted_support_case(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        conversation = create_conversation(
+            intent="app_control",
+            matched_channels=["app_control"]
+        )
+
+        conversation_id = conversation["conversation_id"]
+
+        with tempfile.TemporaryDirectory() as directory:
+            conversation_dir = Path(directory) / "conversations"
+            support_dir = Path(directory) / "support_cases"
+
+            conversation_dir.mkdir(parents=True)
+            support_dir.mkdir(parents=True)
+
+            smartassist_main.save_conversation(
+                conversation,
+                smartassist_main.sanitize_support_answer,
+                conversation_dir
+            )
+
+            valid_case = build_support_summary(
+                "App control",
+                {"affected_devices": "one"},
+                "Approved recovery workflow.",
+                "Not attempted",
+                "unresolved"
+            )
+
+            valid_case["conversation_id"] = conversation_id
+            valid_case["linkage_status"] = "pending"
+
+            save_support_case(valid_case, support_dir)
+
+            corrupted_case_id = "SA-00000000"
+            corrupted_path = (
+                support_dir / f"{corrupted_case_id}.json"
+            )
+            corrupted_path.write_text(
+                '{"case_id":',
+                encoding="utf-8"
+            )
+
+            report = smartassist_main.recover_all_pending_support_cases(
+                support_dir,
+                conversation_dir
+            )
+
+            recovered_conversation = smartassist_main.load_conversation(
+                conversation_id,
+                conversation_dir
+            )
+
+            linked_case = smartassist_main.load_support_case(
+                valid_case["case_id"],
+                support_dir
+            )
+
+            self.assertTrue(corrupted_path.is_file())
+
+            self.assertEqual(
+                corrupted_path.read_text(encoding="utf-8"),
+                '{"case_id":'
+            )
+
+        self.assertEqual(
+            report["recovered_case_ids"],
+            [valid_case["case_id"]]
+        )
+
+        self.assertEqual(
+            [
+                item["case_id"]
+                for item in report["failed_cases"]
+            ],
+            [corrupted_case_id]
+        )
+
+        self.assertEqual(
+            linked_case["linkage_status"],
+            "linked"
+        )
+
+        self.assertEqual(
+            recovered_conversation["case_id"],
+            valid_case["case_id"]
+        )
+
+
+    def test_recover_pending_case_updates_saved_conversation(self):
+        import tempfile
+
+        from pathlib import Path
+        from backend.main import recover_pending_support_case
+
+        conversation = create_conversation(
+            intent="app_control",
+            matched_channels=["app_control"]
+        )
+
+        diagnostic_answers = {
+            "affected_devices": "one",
+            "2.4GHz_home_wifi": "yes",
+        }
+
+        with tempfile.TemporaryDirectory() as directory:
+            conversation_dir = Path(directory) / "conversations"
+            support_dir = Path(directory) / "support_cases"
+
+            conversation_dir.mkdir(parents=True)
+
+            # Save the original active conversation.
+            smartassist_main.save_conversation(
+                conversation,
+                smartassist_main.sanitize_support_answer,
+                conversation_dir
+            )
+
+            # Simulate a support case saved before conversation linkage.
+            summary = build_support_summary(
+                "Sternet Smart app control",
+                diagnostic_answers,
+                "Approved recovery workflow.",
+                "Not attempted",
+                "unresolved"
+            )
+
+            summary["conversation_id"] = conversation["conversation_id"]
+            summary["linkage_status"] = "pending"
+
+            smartassist_main.save_support_case(
+                summary,
+                support_dir
+            )
+
+            recovered = recover_pending_support_case(
+                summary["case_id"],
+                support_dir,
+                conversation_dir
+            )
+
+            loaded_conversation = (
+                smartassist_main.load_conversation(
+                    conversation["conversation_id"],
+                    conversation_dir
+                )
+            )
+
+            loaded_case = smartassist_main.load_support_case(
+                summary["case_id"],
+                support_dir
+            )
+
+        self.assertEqual(
+            loaded_conversation["case_id"],
+            summary["case_id"]
+        )
+
+        self.assertEqual(
+            loaded_conversation["status"],
+            "handed_off"
+        )
+
+        self.assertEqual(
+            loaded_conversation["known_facts"],
+            diagnostic_answers
+        )
+
+        self.assertEqual(
+            loaded_case["linkage_status"],
+            "linked"
+        )
+
+        self.assertEqual(
+            recovered["case_id"],
+            summary["case_id"]
+        )
+
+        self.assertEqual(
+            len(loaded_conversation["diagnostic_events"]),
+            2
+        )
+
+    def test_recovery_retries_linkage_without_duplicate_events(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        conversation = create_conversation(
+            intent="app_control",
+            matched_channels=["app_control"]
+        )
+
+        conversation_id = conversation["conversation_id"]
+
+        diagnostic_answers = {
+            "affected_devices": "one",
+            "2.4GHz_home_wifi": "yes",
+        }
+
+        with tempfile.TemporaryDirectory() as directory:
+            conversation_dir = Path(directory) / "conversations"
+            support_dir = Path(directory) / "support_cases"
+
+            conversation_dir.mkdir(parents=True)
+
+            smartassist_main.save_conversation(
+                conversation,
+                smartassist_main.sanitize_support_answer,
+                conversation_dir
+            )
+
+            summary = build_support_summary(
+                "Sternet Smart app control",
+                diagnostic_answers,
+                "Approved recovery workflow.",
+                "Not attempted",
+                "unresolved"
+            )
+
+            summary["conversation_id"] = conversation_id
+            summary["linkage_status"] = "pending"
+
+            smartassist_main.save_support_case(
+                summary,
+                support_dir
+            )
+
+            # Simulate failure after the conversation has been saved.
+            with patch.object(
+                smartassist_main,
+                "mark_support_case_linked",
+                side_effect=OSError("Simulated linkage failure")
+            ):
+                with self.assertRaises(OSError):
+                    smartassist_main.recover_pending_support_case(
+                        summary["case_id"],
+                        support_dir,
+                        conversation_dir
+                    )
+
+            # Conversation must already be safely persisted.
+            saved_conversation = smartassist_main.load_conversation(
+                conversation_id,
+                conversation_dir
+            )
+
+            pending_case = smartassist_main.load_support_case(
+                summary["case_id"],
+                support_dir
+            )
+
+            self.assertEqual(
+                saved_conversation["case_id"],
+                summary["case_id"]
+            )
+
+            self.assertEqual(
+                saved_conversation["status"],
+                "handed_off"
+            )
+
+            self.assertEqual(
+                len(saved_conversation["diagnostic_events"]),
+                2
+            )
+
+            self.assertEqual(
+                pending_case["linkage_status"],
+                "pending"
+            )
+
+            # Retry recovery without the simulated failure.
+            recovered = smartassist_main.recover_pending_support_case(
+                summary["case_id"],
+                support_dir,
+                conversation_dir
+            )
+
+            final_conversation = smartassist_main.load_conversation(
+                conversation_id,
+                conversation_dir
+            )
+
+            final_case = smartassist_main.load_support_case(
+                summary["case_id"],
+                support_dir
+            )
+
+        self.assertEqual(
+            recovered["linkage_status"],
+            "linked"
+        )
+
+        self.assertEqual(
+            final_case["linkage_status"],
+            "linked"
+        )
+
+        self.assertEqual(
+            final_conversation["case_id"],
+            summary["case_id"]
+        )
+
+        self.assertEqual(
+            final_conversation["status"],
+            "handed_off"
+        )
+
+        # Retrying must not duplicate diagnostic history.
+        self.assertEqual(
+            len(final_conversation["diagnostic_events"]),
+            2
+        )
+
+    def test_recover_already_linked_case_is_idempotent(self):
+        import tempfile
+        from pathlib import Path
+
+        conversation = create_conversation(
+            intent="app_control",
+            matched_channels=["app_control"]
+        )
+
+        conversation_id = conversation["conversation_id"]
+
+        diagnostic_answers = {
+            "affected_devices": "one",
+            "2.4GHz_home_wifi": "yes",
+        }
+
+        with tempfile.TemporaryDirectory() as directory:
+            conversation_dir = Path(directory) / "conversations"
+            support_dir = Path(directory) / "support_cases"
+            conversation_dir.mkdir(parents=True)
+
+            smartassist_main.save_conversation(
+                conversation,
+                smartassist_main.sanitize_support_answer,
+                conversation_dir
+            )
+
+            summary = build_support_summary(
+                "Sternet Smart app control",
+                diagnostic_answers,
+                "Approved recovery workflow.",
+                "Not attempted",
+                "unresolved"
+            )
+
+            summary["conversation_id"] = conversation_id
+            summary["linkage_status"] = "pending"
+
+            smartassist_main.save_support_case(
+                summary,
+                support_dir
+            )
+
+            smartassist_main.recover_pending_support_case(
+                summary["case_id"],
+                support_dir,
+                conversation_dir
+            )
+
+            first_state = smartassist_main.load_conversation(
+                conversation_id,
+                conversation_dir
+            )
+
+            first_case = smartassist_main.load_support_case(
+                summary["case_id"],
+                support_dir
+            )
+
+            # Repeating recovery must be a no-op.
+            second_case = smartassist_main.recover_pending_support_case(
+                summary["case_id"],
+                support_dir,
+                conversation_dir
+            )
+
+            second_state = smartassist_main.load_conversation(
+                conversation_id,
+                conversation_dir
+            )
+
+        self.assertEqual(second_case, first_case)
+        self.assertEqual(second_state, first_state)
+        self.assertEqual(second_case["linkage_status"], "linked")
+        self.assertEqual(second_state["case_id"], summary["case_id"])
+        self.assertEqual(len(second_state["diagnostic_events"]), 2)
+        self.assertEqual(second_state["status"], "handed_off")
+
+    def test_recovery_rejects_conflicting_diagnostic_answers(self):
+        import tempfile
+        from pathlib import Path
+
+        conversation = create_conversation(
+            intent="app_control",
+            matched_channels=["app_control"]
+        )
+
+        conversation_id = conversation["conversation_id"]
+
+        smartassist_main.record_question_asked(
+            conversation,
+            "affected_devices"
+        )
+
+        smartassist_main.record_answer(
+            conversation,
+            "affected_devices",
+            "one",
+            "customer",
+            smartassist_main.sanitize_support_answer
+        )
+
+        original_state = deepcopy(conversation)
+
+        diagnostic_answers = {
+            "affected_devices": "multiple",
+        }
+
+        with tempfile.TemporaryDirectory() as directory:
+            conversation_dir = Path(directory) / "conversations"
+            support_dir = Path(directory) / "support_cases"
+            conversation_dir.mkdir(parents=True)
+
+            smartassist_main.save_conversation(
+                conversation,
+                smartassist_main.sanitize_support_answer,
+                conversation_dir
+            )
+
+            summary = build_support_summary(
+                "Sternet Smart app control",
+                diagnostic_answers,
+                "Approved recovery workflow.",
+                "Not attempted",
+                "unresolved"
+            )
+
+            summary["conversation_id"] = conversation_id
+            summary["linkage_status"] = "pending"
+
+            smartassist_main.save_support_case(
+                summary,
+                support_dir
+            )
+
+            with self.assertRaisesRegex(
+                ValueError,
+                "conflicts with saved conversation"
+            ):
+                smartassist_main.recover_pending_support_case(
+                    summary["case_id"],
+                    support_dir,
+                    conversation_dir
+                )
+
+            loaded_conversation = smartassist_main.load_conversation(
+                conversation_id,
+                conversation_dir
+            )
+
+            loaded_case = smartassist_main.load_support_case(
+                summary["case_id"],
+                support_dir
+            )
+
+        self.assertEqual(
+            loaded_conversation["known_facts"]["affected_devices"],
+            "one"
+        )
+
+        self.assertEqual(
+            loaded_conversation,
+            original_state
+        )
+
+        self.assertEqual(
+            loaded_case["linkage_status"],
+            "pending"
+        )
+
+        self.assertEqual(
+            loaded_case["diagnostic_answers"]["affected_devices"],
+            "multiple"
+        )
 
     def test_support_case_export_rejects_invalid_id(self):
         summary = build_support_summary(
@@ -2010,6 +2754,108 @@ class TestSmartAssistDiagnostics(unittest.TestCase):
 
             with self.assertRaises(FileExistsError):
                 save_support_case(summary, temp_dir)
+
+    def test_mark_support_case_linked_is_idempotent(self):
+        import json
+        from backend.main import mark_support_case_linked
+
+        summary = build_support_summary(
+            "App control",
+            {"affected_devices": "one"},
+            "Approved recovery workflow.",
+            "Not attempted",
+            "unresolved"
+        )
+
+        summary["conversation_id"] = "CONV-AAAAAAAAAAAA"
+        summary["linkage_status"] = "pending"
+
+        with TemporaryDirectory() as temp_dir:
+            case_path = save_support_case(summary, temp_dir)
+
+            # First call confirms the linkage.
+            mark_support_case_linked(
+                summary["case_id"],
+                case_path
+            )
+
+            with case_path.open(encoding="utf-8") as file:
+                first_saved_state = json.load(file)
+
+            self.assertEqual(
+                first_saved_state["linkage_status"],
+                "linked"
+            )
+
+            self.assertEqual(
+                first_saved_state["conversation_id"],
+                "CONV-AAAAAAAAAAAA"
+            )
+
+            self.assertTrue(
+                first_saved_state["linkage_updated_at_utc"]
+            )
+
+            # Second call must leave the linked record unchanged.
+            mark_support_case_linked(
+                summary["case_id"],
+                case_path
+            )
+
+            with case_path.open(encoding="utf-8") as file:
+                second_saved_state = json.load(file)
+
+            self.assertEqual(
+                second_saved_state,
+                first_saved_state
+            )
+
+    def test_failed_linkage_update_preserves_pending_case(self):
+        import json
+        from pathlib import Path
+        from unittest.mock import patch
+        from backend.main import mark_support_case_linked
+
+        summary = build_support_summary(
+            "App control",
+            {"affected_devices": "one"},
+            "Approved recovery workflow.",
+            "Not attempted",
+            "unresolved"
+        )
+
+        summary["conversation_id"] = "CONV-AAAAAAAAAAAA"
+        summary["linkage_status"] = "pending"
+
+        with TemporaryDirectory() as temp_dir:
+            case_path = save_support_case(summary, temp_dir)
+            temporary_path = Path(str(case_path) + ".tmp")
+
+            with patch.object(
+                Path,
+                "replace",
+                side_effect=OSError("Simulated linkage update failure")
+            ):
+                with self.assertRaises(OSError):
+                    mark_support_case_linked(
+                        summary["case_id"],
+                        case_path
+                    )
+
+            with case_path.open(encoding="utf-8") as file:
+                saved_case = json.load(file)
+
+            self.assertEqual(
+                saved_case["linkage_status"],
+                "pending"
+            )
+
+            self.assertEqual(
+                saved_case["conversation_id"],
+                "CONV-AAAAAAAAAAAA"
+            )
+
+            self.assertFalse(temporary_path.exists())
 
     def test_support_case_ids_are_unique(self):
         first = build_support_summary(
@@ -2781,6 +3627,168 @@ class TestSmartAssistDiagnostics(unittest.TestCase):
         self.assertIn(
             "Conversation saved successfully:",
             output.getvalue()
+        )
+
+    def test_failed_conversation_link_preserves_pending_support_case(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        conversation = create_conversation(
+            intent="app_control",
+            matched_channels=["app_control"]
+        )
+
+        diagnostic_answers = {
+            "affected_devices": "one",
+            "2.4GHz_home_wifi": "yes",
+        }
+
+        actual_save_support_case = smartassist_main.save_support_case
+
+        with tempfile.TemporaryDirectory() as directory:
+            support_dir = Path(directory) / "support_cases"
+
+            def save_to_test_directory(summary):
+                return actual_save_support_case(
+                    summary,
+                    support_dir
+                )
+
+            with patch(
+                "builtins.input",
+                side_effect=["None", "2"]
+            ), patch.object(
+                smartassist_main,
+                "save_support_case",
+                side_effect=save_to_test_directory
+            ), patch.object(
+                smartassist_main,
+                "persist_conversation_with_support_case",
+                side_effect=OSError("Simulated conversation-save failure")
+            ), redirect_stdout(StringIO()) as output:
+
+                summary = smartassist_main.run_support_handoff(
+                    "Sternet Smart app control",
+                    diagnostic_answers,
+                    "Approved recovery workflow.",
+                    conversation=conversation
+                )
+
+            case_path = (
+                support_dir / f"{summary['case_id']}.json"
+            )
+
+            self.assertTrue(case_path.is_file())
+
+            with case_path.open(encoding="utf-8") as file:
+                saved_case = json.load(file)
+
+        self.assertEqual(
+            saved_case["case_id"],
+            summary["case_id"]
+        )
+
+        self.assertEqual(
+            saved_case["conversation_id"],
+            conversation["conversation_id"]
+        )
+
+        self.assertEqual(
+            saved_case["linkage_status"],
+            "pending"
+        )
+
+        self.assertIn(
+            "conversation state could not be saved",
+            output.getvalue().lower()
+        )
+
+    def test_linkage_failure_reports_conversation_already_saved(self):
+        import tempfile
+        from pathlib import Path
+
+        conversation = create_conversation(
+            intent="app_control",
+            matched_channels=["app_control"]
+        )
+
+        actual_save_conversation = smartassist_main.save_conversation
+        actual_save_support_case = smartassist_main.save_support_case
+        actual_load_conversation = smartassist_main.load_conversation
+        actual_load_support_case = smartassist_main.load_support_case
+
+        diagnostic_answers = {
+            "affected_devices": "one",
+            "2.4GHz_home_wifi": "yes",
+        }
+
+        with tempfile.TemporaryDirectory() as directory:
+            conversation_dir = Path(directory) / "conversations"
+            support_dir = Path(directory) / "support_cases"
+
+            conversation_dir.mkdir(parents=True)
+
+            def save_conversation_to_test_directory(data, sanitizer):
+                return actual_save_conversation(
+                    data, sanitizer, conversation_dir
+                )
+
+            def save_case_to_test_directory(summary):
+                return actual_save_support_case(summary, support_dir)
+
+            with patch(
+                "builtins.input",
+                side_effect=["None", "2"]
+            ), patch.object(
+                smartassist_main,
+                "save_conversation",
+                side_effect=save_conversation_to_test_directory
+            ), patch.object(
+                smartassist_main,
+                "save_support_case",
+                side_effect=save_case_to_test_directory
+            ), patch.object(
+                smartassist_main,
+                "mark_support_case_linked",
+                side_effect=OSError("Simulated linkage failure")
+            ), redirect_stdout(StringIO()) as output:
+
+                summary = smartassist_main.run_support_handoff(
+                    "Sternet Smart app control",
+                    diagnostic_answers,
+                    "Approved recovery workflow.",
+                    conversation=conversation
+                )
+
+            saved_conversation = actual_load_conversation(
+                conversation["conversation_id"],
+                conversation_dir
+            )
+
+            saved_case = actual_load_support_case(
+                summary["case_id"],
+                support_dir
+            )
+
+        self.assertEqual(
+            saved_conversation["case_id"],
+            summary["case_id"]
+        )
+
+        self.assertEqual(
+            saved_conversation["status"],
+            "handed_off"
+        )
+
+        self.assertEqual(
+            saved_case["linkage_status"],
+            "pending"
+        )
+
+        self.assertIn(
+            "conversation was saved, but support-case linkage",
+            output.getvalue().lower()
         )
 
     def test_resume_routes_all_supported_diagnostic_workflows(self):
