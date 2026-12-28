@@ -3,7 +3,7 @@ import os
 import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
-from intent_classifier import SYSTEM_INSTRUCTIONS
+from classification_contract import SYSTEM_INSTRUCTIONS
 
 from gemini_intent_classifier import (
     classify_customer_message_gemini,

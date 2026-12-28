@@ -9,7 +9,7 @@ from evaluate_classifier import (
     classify_with_retry,
 )
 
-from intent_classifier import IntentClassificationError
+from classification_contract import IntentClassificationError
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]

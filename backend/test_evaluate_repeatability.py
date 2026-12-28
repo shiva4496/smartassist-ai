@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import evaluate_repeatability as evaluator
 
-from intent_classifier import IntentClassificationError
+from classification_contract import IntentClassificationError
 
 
 def make_case(case_id="CI-001", message="normal complaint"):
@@ -326,7 +326,7 @@ class TestRepeatabilityMetrics(unittest.TestCase):
                 "response_validation"
             ),
             (
-                "OPENAI_API_KEY is not configured",
+                "GEMINI_API_KEY is not configured",
                 "configuration_or_authentication"
             ),
             (

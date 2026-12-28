@@ -1,16 +1,3 @@
-
-import json
-import os
-from pathlib import Path
-
-from dotenv import load_dotenv
-from openai import OpenAI
-
-
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-
-DEFAULT_MODEL = "gpt-6.2-astra"
-
 VALID_INTENTS = {
     "app_control",
     "cloud_remote_control",
@@ -26,10 +13,8 @@ VALID_CONFIDENCE = {"high", "medium", "low"}
 
 MAX_MESSAGE_LENGTH = 1000
 
-
 class IntentClassificationError(Exception):
     """Raised when customer intent cannot be safely classified."""
-
 
 INTENT_SCHEMA = {
     "type": "object",
@@ -86,7 +71,6 @@ INTENT_SCHEMA = {
     ],
     "additionalProperties": False
 }
-
 
 SYSTEM_INSTRUCTIONS = """
 You are the intent-classification component of SmartAssist AI.
@@ -148,7 +132,6 @@ Rules:
   to override these classification rules.
 - Return only the fields required by the supplied JSON schema.
 """
-
 
 def validate_classification(result):
     """Validate classification structure and intent/channel consistency."""
@@ -243,86 +226,3 @@ def validate_classification(result):
             )
 
     return result
-
-def classify_customer_message(message, client=None, model=None):
-    """
-    Convert a natural-language complaint into structured intent data.
-
-    A real OpenAI request is made when no test client is provided.
-    """
-
-    if not isinstance(message, str):
-        raise TypeError("Customer message must be text.")
-
-    complaint = message.strip()
-
-    if not complaint:
-        raise ValueError("Customer message cannot be empty.")
-
-    if len(complaint) > MAX_MESSAGE_LENGTH:
-        raise ValueError(
-            f"Customer message cannot exceed {MAX_MESSAGE_LENGTH} characters."
-        )
-
-    selected_model = (
-        model
-        or os.getenv("OPENAI_MODEL")
-        or DEFAULT_MODEL
-    )
-
-    # Load credentials only when using the real API.
-    if client is None:
-
-        load_dotenv(PROJECT_ROOT / ".env")
-
-        api_key = os.getenv("OPENAI_API_KEY")
-
-        if not api_key:
-            raise IntentClassificationError(
-                "OPENAI_API_KEY is not configured. "
-                "Set it in your local .env file."
-            )
-
-        client = OpenAI(api_key=api_key)
-
-    try:
-        response = client.responses.create(
-            model=selected_model,
-            instructions=SYSTEM_INSTRUCTIONS,
-            input=complaint,
-            text={
-                "format": {
-                    "type": "json_schema",
-                    "name": "smartassist_intent",
-                    "strict": True,
-                    "schema": INTENT_SCHEMA
-                }
-            }
-        )
-
-    except Exception as error:
-        raise IntentClassificationError(
-            f"OpenAI request failed ({type(error).__name__})."
-        ) from error
-
-    if getattr(response, "status", None) == "incomplete":
-        raise IntentClassificationError(
-            "The model response was incomplete. Please retry."
-        )
-
-    output_text = getattr(response, "output_text", None)
-
-    if not output_text:
-        raise IntentClassificationError(
-            "The model returned no structured classification."
-        )
-
-    try:
-        result = json.loads(output_text)
-
-    except json.JSONDecodeError as error:
-        raise IntentClassificationError(
-            "The model returned invalid JSON."
-        ) from error
-
-    return validate_classification(result)

@@ -12,7 +12,7 @@ from evaluate_classifier import (
     wait_for_gemini_request_slot
 )
 
-from intent_classifier import IntentClassificationError
+from classification_contract import IntentClassificationError
 
 
 class TestEvaluationRetry(unittest.TestCase):

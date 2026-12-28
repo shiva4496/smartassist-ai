@@ -6,7 +6,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from google import genai
 
-from intent_classifier import (
+from classification_contract import (
     INTENT_SCHEMA,
     SYSTEM_INSTRUCTIONS,
     MAX_MESSAGE_LENGTH,

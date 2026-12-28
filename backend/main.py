@@ -2252,6 +2252,29 @@ def detect_critical_safety_issue(customer_message):
 
     return False
 
+def build_critical_safety_support_summary(customer_message):
+    """Build the mandatory support summary for an electrical safety concern."""
+
+    recommendation = (
+        "CRITICAL ELECTRICAL SAFETY CONCERN.\n"
+        "Stop using the affected lighting product.\n"
+        "Do not touch, open or attempt to repair the product.\n"
+        "Keep people away from the affected equipment.\n"
+        "If there is smoke, fire or immediate danger, move away "
+        "and contact local emergency services.\n"
+        "Otherwise, seek assistance from qualified electrical "
+        "support or the manufacturer."
+    )
+
+    return build_support_summary(
+        "Critical electrical safety concern",
+        {"customer_report": customer_message},
+        recommendation,
+        "No further troubleshooting performed",
+        "unresolved",
+        mandatory_escalation=True
+    )
+
 def run_critical_safety_handoff(customer_message):
     """Create a mandatory safety escalation without further troubleshooting."""
 
@@ -2266,13 +2289,8 @@ def run_critical_safety_handoff(customer_message):
         "support or the manufacturer."
     )
 
-    summary = build_support_summary(
-        "Critical electrical safety concern",
-        {"customer_report": customer_message},
-        recommendation,
-        "No further troubleshooting performed",
-        "unresolved",
-        mandatory_escalation=True
+    summary = build_critical_safety_support_summary(
+        customer_message
     )
 
     try:
