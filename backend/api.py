@@ -62,6 +62,13 @@ class DiagnosticAnswerRequest(BaseModel):
         str_strip_whitespace=True,
     )
 
+    question_key: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=128,
+        description="Question being answered, required during recovery.",
+    )
+
     answer: str = Field(
         min_length=1,
         max_length=128,
@@ -356,13 +363,74 @@ def submit_diagnostic_answer(
             detail="Conversation progress is invalid.",
         )
 
-    if progress["state"] != "awaiting_answer":
+    recovery_required = False
+
+    if progress["state"] == "awaiting_answer":
+        question_key = progress["pending_question"]
+
+        if (
+            request.question_key is not None
+            and request.question_key != question_key
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Question key does not match the pending question.",
+            )
+
+    elif progress["state"] == "ready_for_question":
+        question_key = progress["next_question"]
+
+        if (
+            not question_key
+            or request.question_key != question_key
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Provide the matching question_key to recover "
+                    "the next diagnostic question."
+                ),
+            )
+
+        recovery_required = True
+
+    elif progress["state"] == "ready_for_diagnostic":
+        # The previous answer may have been saved while the next
+        # question failed to persist. Recheck the diagnostic engine.
+        try:
+            question_key = get_next_question_key(
+                conversation["intent"],
+                conversation["known_facts"],
+            )
+
+        except ValueError:
+            raise HTTPException(
+                status_code=500,
+                detail="Next diagnostic question could not be determined.",
+            )
+
+        if question_key is None:
+            raise HTTPException(
+                status_code=409,
+                detail="All diagnostic questions have already been answered.",
+            )
+
+        if request.question_key != question_key:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Provide the matching question_key to recover "
+                    "the next diagnostic question."
+                ),
+            )
+
+        recovery_required = True
+
+    else:
         raise HTTPException(
             status_code=409,
-            detail="No unanswered diagnostic question is pending.",
+            detail="No diagnostic question is available for an answer.",
         )
-
-    question_key = progress["pending_question"]
 
     try:
         question = get_question_definition(question_key)
@@ -383,6 +451,23 @@ def submit_diagnostic_answer(
             status_code=422,
             detail="Answer is not valid for the pending diagnostic question.",
         )
+
+    # Recover and persist a question that was not saved previously.
+    if recovery_required:
+        try:
+            record_live_conversation_question(
+                conversation,
+                question_key,
+            )
+
+        except ConversationPersistenceError:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Recovered diagnostic question could not be saved. "
+                    "Please retry."
+                ),
+            )
 
     # Save the answer using existing validation,
     # sanitization and rollback protection.

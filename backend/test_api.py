@@ -720,5 +720,321 @@ class TestSmartAssistAPI(unittest.TestCase):
         self.assertEqual(result["linkage_status"], "pending")
         mock_link.assert_not_called()
 
+    def test_submit_answer_recovers_unrecorded_next_question(self):
+        conversation = {
+            "conversation_id": "CONV-123456789ABC",
+            "intent": "app_control",
+            "status": "active",
+            "known_facts": {
+                "affected_devices": "one",
+            },
+        }
+
+        with patch.object(
+            api,
+            "load_conversation",
+            return_value=conversation,
+        ), patch.object(
+            api,
+            "get_conversation_progress",
+            return_value={
+                "state": "ready_for_question",
+                "pending_question": None,
+                "next_question": "2.4GHz_home_wifi",
+            },
+        ), patch.object(
+            api,
+            "record_live_conversation_question",
+        ) as mock_record_question, patch.object(
+            api,
+            "record_live_conversation_answer",
+        ) as mock_record_answer, patch.object(
+            api,
+            "get_next_question_key",
+            return_value="customer_reported_cloud_status",
+        ):
+
+            response = client.post(
+                "/api/v1/conversations/CONV-123456789ABC/answers",
+                json={
+                    "question_key": "2.4GHz_home_wifi",
+                    "answer": "yes",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+
+        result = response.json()
+
+        self.assertEqual(
+            result["status"],
+            "answer_recorded",
+        )
+        self.assertEqual(
+            result["answered_question"],
+            "2.4GHz_home_wifi",
+        )
+        self.assertEqual(
+            result["next_question"]["question_key"],
+            "customer_reported_cloud_status",
+        )
+
+        self.assertEqual(
+            mock_record_question.call_args_list[0].args[1],
+            "2.4GHz_home_wifi",
+        )
+        mock_record_answer.assert_called_once_with(
+            conversation,
+            "2.4GHz_home_wifi",
+            "yes",
+        )
+        self.assertEqual(mock_record_question.call_count, 2)
+
+    def test_recovery_rejects_missing_question_key(self):
+        conversation = {
+            "conversation_id": "CONV-123456789ABC",
+            "intent": "app_control",
+            "status": "active",
+            "known_facts": {
+                "affected_devices": "one",
+            },
+        }
+
+        with patch.object(
+            api,
+            "load_conversation",
+            return_value=conversation,
+        ), patch.object(
+            api,
+            "get_conversation_progress",
+            return_value={
+                "state": "ready_for_question",
+                "pending_question": None,
+                "next_question": "2.4GHz_home_wifi",
+            },
+        ), patch.object(
+            api,
+            "record_live_conversation_question",
+        ) as mock_record_question, patch.object(
+            api,
+            "record_live_conversation_answer",
+        ) as mock_record_answer:
+
+            response = client.post(
+                "/api/v1/conversations/CONV-123456789ABC/answers",
+                json={"answer": "yes"},
+            )
+
+        self.assertEqual(response.status_code, 409)
+        mock_record_question.assert_not_called()
+        mock_record_answer.assert_not_called()
+
+    def test_recovery_rejects_mismatched_question_key(self):
+        conversation = {
+            "conversation_id": "CONV-123456789ABC",
+            "intent": "app_control",
+            "status": "active",
+            "known_facts": {
+                "affected_devices": "one",
+            },
+        }
+
+        with patch.object(
+            api,
+            "load_conversation",
+            return_value=conversation,
+        ), patch.object(
+            api,
+            "get_conversation_progress",
+            return_value={
+                "state": "ready_for_question",
+                "pending_question": None,
+                "next_question": "2.4GHz_home_wifi",
+            },
+        ), patch.object(
+            api,
+            "record_live_conversation_question",
+        ) as mock_record_question, patch.object(
+            api,
+            "record_live_conversation_answer",
+        ) as mock_record_answer:
+
+            response = client.post(
+                "/api/v1/conversations/CONV-123456789ABC/answers",
+                json={
+                    "question_key": "affected_devices",
+                    "answer": "yes",
+                },
+            )
+
+        self.assertEqual(response.status_code, 409)
+        mock_record_question.assert_not_called()
+        mock_record_answer.assert_not_called()
+
+    def test_recovery_does_not_save_answer_if_question_persistence_fails(self):
+        conversation = {
+            "conversation_id": "CONV-123456789ABC",
+            "intent": "app_control",
+            "status": "active",
+            "known_facts": {
+                "affected_devices": "one",
+            },
+        }
+
+        with patch.object(
+            api,
+            "load_conversation",
+            return_value=conversation,
+        ), patch.object(
+            api,
+            "get_conversation_progress",
+            return_value={
+                "state": "ready_for_question",
+                "pending_question": None,
+                "next_question": "2.4GHz_home_wifi",
+            },
+        ), patch.object(
+            api,
+            "record_live_conversation_question",
+            side_effect=api.ConversationPersistenceError(
+                "Simulated persistence failure"
+            ),
+        ) as mock_record_question, patch.object(
+            api,
+            "record_live_conversation_answer",
+        ) as mock_record_answer:
+
+            response = client.post(
+                "/api/v1/conversations/CONV-123456789ABC/answers",
+                json={
+                    "question_key": "2.4GHz_home_wifi",
+                    "answer": "yes",
+                },
+            )
+
+        self.assertEqual(response.status_code, 503)
+        mock_record_question.assert_called_once()
+        mock_record_answer.assert_not_called()
+
+    def test_recovery_handles_real_ready_for_diagnostic_state(self):
+        from conversation_state import (
+            create_conversation,
+            record_question_asked,
+            record_answer,
+            get_conversation_progress,
+        )
+
+        conversation = create_conversation(
+            intent="app_control",
+            matched_channels=["app_control"],
+        )
+
+        record_question_asked(conversation, "affected_devices")
+
+        record_answer(
+            conversation,
+            "affected_devices",
+            "one",
+            "customer",
+            lambda question, answer: str(answer),
+        )
+
+        # Reproduce the actual state after the next-question save fails.
+        progress = get_conversation_progress(conversation)
+
+        self.assertEqual(
+            progress["state"],
+            "ready_for_diagnostic",
+        )
+
+        with patch.object(
+            api,
+            "load_conversation",
+            return_value=conversation,
+        ), patch(
+            "main.save_conversation"
+        ):
+
+            response = client.post(
+                f"/api/v1/conversations/{conversation['conversation_id']}/answers",
+                json={
+                    "question_key": "2.4GHz_home_wifi",
+                    "answer": "yes",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+
+        result = response.json()
+
+        self.assertEqual(
+            result["answered_question"],
+            "2.4GHz_home_wifi",
+        )
+        self.assertEqual(
+            result["next_question"]["question_key"],
+            "customer_reported_cloud_status",
+        )
+        self.assertEqual(
+            conversation["known_facts"]["2.4GHz_home_wifi"],
+            "yes",
+        )
+
+    def test_real_state_recovery_does_not_save_answer_if_question_save_fails(self):
+        from conversation_state import (
+            create_conversation,
+            record_question_asked,
+            record_answer,
+            get_conversation_progress,
+        )
+
+        conversation = create_conversation(
+            intent="app_control",
+            matched_channels=["app_control"],
+        )
+
+        record_question_asked(conversation, "affected_devices")
+
+        record_answer(
+            conversation,
+            "affected_devices",
+            "one",
+            "customer",
+            lambda question, answer: str(answer),
+        )
+
+        progress = get_conversation_progress(conversation)
+
+        self.assertEqual(
+            progress["state"],
+            "ready_for_diagnostic",
+        )
+
+        with patch.object(
+            api,
+            "load_conversation",
+            return_value=conversation,
+        ), patch.object(
+            api,
+            "record_live_conversation_question",
+            side_effect=api.ConversationPersistenceError(
+                "Simulated recovery save failure"
+            ),
+        ), patch.object(
+            api,
+            "record_live_conversation_answer",
+        ) as mock_record_answer:
+
+            response = client.post(
+                f"/api/v1/conversations/{conversation['conversation_id']}/answers",
+                json={
+                    "question_key": "2.4GHz_home_wifi",
+                    "answer": "yes",
+                },
+            )
+
+        self.assertEqual(response.status_code, 503)
+        mock_record_answer.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
