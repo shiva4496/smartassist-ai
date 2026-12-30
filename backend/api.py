@@ -1,6 +1,13 @@
+import hashlib
+import hmac
+import secrets
 from typing import Literal
+import time
+from threading import Lock
+from fastapi import Request
+import logging
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Header
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -42,7 +49,172 @@ app = FastAPI(
     description="Gemini-powered smart lighting customer support API.",
     version="1.0.0",
 )
+logger = logging.getLogger("smartassist.api")
 
+class InMemoryRateLimiter:
+    """Thread-safe, fixed-window in-memory rate limiter."""
+
+    def __init__(self):
+        self._requests = {}
+        self._lock = Lock()
+        self._checks = 0
+
+    def check_limit(self, key, limit, window_seconds):
+        """Return whether a request is allowed and retry delay."""
+
+        now = time.monotonic()
+
+        with self._lock:
+            entry = self._requests.get(key)
+
+            if (
+                entry is None
+                or now - entry["window_start"] >= window_seconds
+            ):
+                self._requests[key] = {
+                    "window_start": now,
+                    "count": 1,
+                }
+                allowed = True
+                retry_after = 0
+
+            elif entry["count"] >= limit:
+                allowed = False
+                retry_after = (
+                    window_seconds - (now - entry["window_start"])
+                )
+
+            else:
+                entry["count"] += 1
+                allowed = True
+                retry_after = 0
+
+            # Periodically remove expired client records.
+            self._checks += 1
+
+            if self._checks % 256 == 0:
+                expired_keys = [
+                    stored_key
+                    for stored_key, stored_entry in self._requests.items()
+                    if now - stored_entry["window_start"] >= window_seconds
+                ]
+
+                for expired_key in expired_keys:
+                    self._requests.pop(expired_key, None)
+
+            return allowed, retry_after
+
+    def reset(self):
+        """Clear counters; useful for isolated automated tests."""
+
+        with self._lock:
+            self._requests.clear()
+            self._checks = 0
+
+
+rate_limiter = InMemoryRateLimiter()
+
+@app.middleware("http")
+async def enforce_rate_limits(request: Request, call_next):
+    """Apply endpoint-specific request limits."""
+
+    path = request.url.path
+    method = request.method
+
+    # Health checks must remain available.
+    if path == "/health":
+        return await call_next(request)
+
+    # Gemini-powered endpoints.
+    if (
+        method == "POST"
+        and path in {
+            "/api/v1/classify",
+            "/api/v1/conversations",
+        }
+    ):
+        category = "gemini"
+        limit = 10
+        window_seconds = 60
+
+    # Existing conversation operations.
+    elif (
+        path.startswith("/api/v1/conversations/")
+        and method in {"GET", "POST"}
+    ):
+        category = "conversation"
+        limit = 60
+        window_seconds = 60
+
+    else:
+        return await call_next(request)
+
+    client_ip = (
+        request.client.host
+        if request.client is not None
+        else "unknown"
+    )
+
+    rate_limit_key = f"{client_ip}:{category}"
+
+    allowed, retry_after = rate_limiter.check_limit(
+        rate_limit_key,
+        limit,
+        window_seconds,
+    )
+
+    if not allowed:
+        return JSONResponse(
+            status_code=429,
+            content={
+                "detail": "Rate limit exceeded. Please retry later."
+            },
+            headers={
+                "Retry-After": str(
+                    max(1, int(retry_after) + 1)
+                )
+            },
+        )
+
+    return await call_next(request)
+
+def generate_conversation_access_token():
+    """Generate a secure token and its SHA-256 hash."""
+
+    access_token = secrets.token_urlsafe(32)
+
+    token_hash = hashlib.sha256(
+        access_token.encode("utf-8")
+    ).hexdigest()
+
+    return access_token, token_hash
+
+
+def verify_conversation_access(conversation, access_token):
+    """Verify a conversation token using constant-time comparison."""
+
+    stored_hash = conversation.get("access_token_hash")
+
+    if (
+        not isinstance(stored_hash, str)
+        or len(stored_hash) != 64
+        or not isinstance(access_token, str)
+        or not access_token
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Valid conversation access token required.",
+        )
+
+    supplied_hash = hashlib.sha256(
+        access_token.encode("utf-8")
+    ).hexdigest()
+
+    if not hmac.compare_digest(stored_hash, supplied_hash):
+        raise HTTPException(
+            status_code=401,
+            detail="Valid conversation access token required.",
+        )
 
 class ClassifyRequest(BaseModel):
     model_config = ConfigDict(
@@ -217,6 +389,12 @@ def start_conversation(request: ClassifyRequest):
         matched_channels=classification["matched_channels"],
     )
 
+    # Generate a private access token for this conversation.
+    access_token, token_hash = generate_conversation_access_token()
+
+    # Store only the hash, never the plaintext token.
+    conversation["access_token_hash"] = token_hash
+
     # Select the first question using existing diagnostic branches.
     question_key = get_next_question_key(
         conversation["intent"],
@@ -242,6 +420,7 @@ def start_conversation(request: ClassifyRequest):
 
     return {
         "status": "conversation_started",
+        "conversation_access_token": access_token,
         "conversation_id": conversation["conversation_id"],
         "intent": conversation["intent"],
         "matched_channels": conversation["matched_channels"],
@@ -250,7 +429,13 @@ def start_conversation(request: ClassifyRequest):
     }
 
 @app.get("/api/v1/conversations/{conversation_id}")
-def get_saved_conversation(conversation_id: str):
+def get_saved_conversation(
+    conversation_id: str,
+    conversation_token: str | None = Header(
+        default=None,
+        alias="X-Conversation-Token",
+    ),
+):
     """Retrieve a saved conversation and its diagnostic progress."""
 
     import re
@@ -275,6 +460,11 @@ def get_saved_conversation(conversation_id: str):
             status_code=500,
             detail="Saved conversation could not be read.",
         )
+
+    verify_conversation_access(
+        conversation,
+        conversation_token,
+    )
 
     if conversation["status"] == "active":
 
@@ -322,6 +512,10 @@ def get_saved_conversation(conversation_id: str):
 def submit_diagnostic_answer(
     conversation_id: str,
     request: DiagnosticAnswerRequest,
+    conversation_token: str | None = Header(
+        default=None,
+        alias="X-Conversation-Token",
+    ),
 ):
     """Save a validated answer and return the next diagnostic step."""
 
@@ -347,6 +541,11 @@ def submit_diagnostic_answer(
             status_code=500,
             detail="Saved conversation could not be read.",
         )
+
+    verify_conversation_access(
+        conversation,
+        conversation_token,
+    )
 
     if conversation["status"] != "active":
         raise HTTPException(
@@ -543,6 +742,10 @@ def submit_diagnostic_answer(
 def complete_diagnostic(
     conversation_id: str,
     request: DiagnosticCompletionRequest,
+    conversation_token: str | None = Header(
+        default=None,
+        alias="X-Conversation-Token",
+    ),
 ):
     """Generate a recommendation and create a linked support case."""
 
@@ -568,6 +771,11 @@ def complete_diagnostic(
             status_code=500,
             detail="Saved conversation could not be read.",
         )
+
+    verify_conversation_access(
+        conversation,
+        conversation_token,
+    )
 
     if conversation["status"] != "active":
         raise HTTPException(
@@ -656,7 +864,13 @@ def complete_diagnostic(
             final_status,
         )
 
-    except Exception:
+    except Exception as error:
+        logger.error(
+            "Conversation linkage persistence failed; "
+            "support-case linkage remains pending. error_type=%s",
+            type(error).__name__,
+        )
+
         return JSONResponse(
             status_code=202,
             content={
@@ -679,7 +893,13 @@ def complete_diagnostic(
             case_path,
         )
 
-    except Exception:
+    except Exception as error:
+        logger.error(
+            "Support-case linkage confirmation failed; "
+            "recovery is required. error_type=%s",
+            type(error).__name__,
+        )
+
         return JSONResponse(
             status_code=202,
             content={

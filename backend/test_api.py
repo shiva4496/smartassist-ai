@@ -1,3 +1,4 @@
+import hashlib
 import unittest
 
 from unittest.mock import patch
@@ -6,10 +7,35 @@ from fastapi.testclient import TestClient
 import api
 
 
-client = TestClient(api.app)
+TEST_ACCESS_TOKEN = "smartassist-local-test-token"
+
+TEST_ACCESS_TOKEN_HASH = hashlib.sha256(
+    TEST_ACCESS_TOKEN.encode("utf-8")
+).hexdigest()
+
+TEST_AUTH_HEADERS = {
+    "X-Conversation-Token": TEST_ACCESS_TOKEN,
+}
+
+
+def add_test_access_token(conversation):
+    """Attach a test-only token hash to a conversation fixture."""
+
+    conversation["access_token_hash"] = TEST_ACCESS_TOKEN_HASH
+    return conversation
+
+
+client = TestClient(
+    api.app,
+    headers=TEST_AUTH_HEADERS,
+)
 
 
 class TestSmartAssistAPI(unittest.TestCase):
+
+    def setUp(self):
+        """Reset rate limits before each isolated API test."""
+        api.rate_limiter.reset()
 
     def test_health_endpoint(self):
         response = client.get("/health")
@@ -57,6 +83,25 @@ class TestSmartAssistAPI(unittest.TestCase):
         self.assertEqual(response.status_code, 201)
 
         result = response.json()
+        access_token = result["conversation_access_token"]
+
+        self.assertTrue(access_token)
+
+        saved_conversation = mock_record_question.call_args.args[0]
+
+        expected_hash = hashlib.sha256(
+            access_token.encode("utf-8")
+        ).hexdigest()
+
+        self.assertEqual(
+            saved_conversation["access_token_hash"],
+            expected_hash,
+        )
+
+        self.assertNotIn(
+            "conversation_access_token",
+            saved_conversation,
+        )
 
         self.assertEqual(
             result["status"],
@@ -301,6 +346,7 @@ class TestSmartAssistAPI(unittest.TestCase):
             intent="app_control",
             matched_channels=["app_control"],
         )
+        add_test_access_token(conversation)
 
         record_question_asked(
             conversation,
@@ -355,6 +401,7 @@ class TestSmartAssistAPI(unittest.TestCase):
             intent="app_control",
             matched_channels=["app_control"],
         )
+        add_test_access_token(conversation)
 
         record_question_asked(
             conversation,
@@ -426,6 +473,7 @@ class TestSmartAssistAPI(unittest.TestCase):
             "conversation_id": "CONV-123456789ABC",
             "intent": "app_control",
             "status": "active",
+            "access_token_hash": TEST_ACCESS_TOKEN_HASH,
             "known_facts": {},
         }
 
@@ -534,6 +582,7 @@ class TestSmartAssistAPI(unittest.TestCase):
             "conversation_id": "CONV-123456789ABC",
             "intent": "app_control",
             "status": "active",
+            "access_token_hash": TEST_ACCESS_TOKEN_HASH,
             "known_facts": {},
         }
 
@@ -573,11 +622,123 @@ class TestSmartAssistAPI(unittest.TestCase):
         mock_diagnostic.assert_not_called()
         mock_save.assert_not_called()
 
+    def test_complete_diagnostic_reports_pending_linkage_on_confirmation_failure(self):
+        conversation = {
+            "conversation_id": "CONV-123456789ABC",
+            "intent": "app_control",
+            "status": "active",
+            "access_token_hash": TEST_ACCESS_TOKEN_HASH,
+            "known_facts": {},
+        }
+
+        diagnostic_result = {
+            "issue_type": "Sternet Smart app control",
+            "diagnostic_answers": {},
+            "recommendation": "Check the app connection.",
+        }
+
+        summary = {
+            "case_id": "SA-1234ABCD",
+            "case_status": "Needs human support review",
+            "resolution_status": "unresolved",
+            "support_follow_up_required": True,
+        }
+
+        with patch.object(
+            api,
+            "load_conversation",
+            return_value=conversation,
+        ), patch.object(
+            api,
+            "get_conversation_progress",
+            return_value={
+                "state": "ready_for_diagnostic",
+                "pending_question": None,
+                "next_question": None,
+            },
+        ), patch.object(
+            api,
+            "get_next_question_key",
+            return_value=None,
+        ), patch.object(
+            api,
+            "get_diagnostic_result",
+            return_value=diagnostic_result,
+        ), patch.object(
+            api,
+            "build_support_summary",
+            return_value=summary,
+        ), patch.object(
+            api,
+            "save_support_case",
+            return_value="mock-support-case-path",
+        ) as mock_save, patch.object(
+            api,
+            "persist_conversation_with_support_case",
+        ) as mock_persist, patch.object(
+            api,
+            "mark_support_case_linked",
+            side_effect=OSError(
+                "Simulated linkage confirmation failure"
+            ),
+        ):
+
+            with self.assertLogs(
+                api.logger,
+                level="ERROR",
+            ) as log_context:
+
+                response = client.post(
+                    "/api/v1/conversations/CONV-123456789ABC/complete",
+                    json={
+                        "action_attempted": "Restarted the app",
+                        "resolution_status": "unresolved",
+                    },
+                )
+
+        self.assertEqual(response.status_code, 202)
+
+        result = response.json()
+
+        self.assertEqual(
+            result["status"],
+            "support_case_saved_linkage_pending",
+        )
+        self.assertTrue(result["case_saved"])
+        self.assertEqual(result["linkage_status"], "pending")
+        self.assertEqual(
+            result["conversation_status"],
+            "handed_off",
+        )
+
+        mock_save.assert_called_once()
+        mock_persist.assert_called_once()
+
+        self.assertTrue(
+            any(
+                "Support-case linkage confirmation failed" in message
+                for message in log_context.output
+            )
+        )
+
+        self.assertTrue(
+            any(
+                "error_type=OSError" in message
+                for message in log_context.output
+            )
+        )
+
+        self.assertNotIn(
+            "Simulated linkage confirmation failure",
+            str(log_context.output),
+        )
+
     def test_complete_diagnostic_reports_support_case_save_failure(self):
         conversation = {
             "conversation_id": "CONV-123456789ABC",
             "intent": "app_control",
             "status": "active",
+            "access_token_hash": TEST_ACCESS_TOKEN_HASH,
             "known_facts": {},
         }
 
@@ -647,6 +808,7 @@ class TestSmartAssistAPI(unittest.TestCase):
             "conversation_id": "CONV-123456789ABC",
             "intent": "app_control",
             "status": "active",
+            "access_token_hash": TEST_ACCESS_TOKEN_HASH,
             "known_facts": {},
         }
 
@@ -700,13 +862,18 @@ class TestSmartAssistAPI(unittest.TestCase):
             "mark_support_case_linked",
         ) as mock_link:
 
-            response = client.post(
-                "/api/v1/conversations/CONV-123456789ABC/complete",
-                json={
-                    "action_attempted": "Restarted the app",
-                    "resolution_status": "unresolved",
-                },
-            )
+            with self.assertLogs(
+                api.logger,
+                level="ERROR",
+            ) as log_context:
+
+                response = client.post(
+                    "/api/v1/conversations/CONV-123456789ABC/complete",
+                    json={
+                        "action_attempted": "Restarted the app",
+                        "resolution_status": "unresolved",
+                    },
+                )
 
         self.assertEqual(response.status_code, 202)
 
@@ -718,6 +885,26 @@ class TestSmartAssistAPI(unittest.TestCase):
         )
         self.assertTrue(result["case_saved"])
         self.assertEqual(result["linkage_status"], "pending")
+        self.assertTrue(
+            any(
+                "Conversation linkage persistence failed" in message
+                for message in log_context.output
+            )
+        )
+
+        self.assertTrue(
+            any(
+                "error_type=OSError" in message
+                for message in log_context.output
+            )
+        )
+
+        self.assertFalse(
+            any(
+                "Simulated conversation save failure" in message
+                for message in log_context.output
+            )
+        )
         mock_link.assert_not_called()
 
     def test_submit_answer_recovers_unrecorded_next_question(self):
@@ -725,6 +912,7 @@ class TestSmartAssistAPI(unittest.TestCase):
             "conversation_id": "CONV-123456789ABC",
             "intent": "app_control",
             "status": "active",
+            "access_token_hash": TEST_ACCESS_TOKEN_HASH,
             "known_facts": {
                 "affected_devices": "one",
             },
@@ -795,6 +983,7 @@ class TestSmartAssistAPI(unittest.TestCase):
             "conversation_id": "CONV-123456789ABC",
             "intent": "app_control",
             "status": "active",
+            "access_token_hash": TEST_ACCESS_TOKEN_HASH,
             "known_facts": {
                 "affected_devices": "one",
             },
@@ -834,6 +1023,7 @@ class TestSmartAssistAPI(unittest.TestCase):
             "conversation_id": "CONV-123456789ABC",
             "intent": "app_control",
             "status": "active",
+            "access_token_hash": TEST_ACCESS_TOKEN_HASH,
             "known_facts": {
                 "affected_devices": "one",
             },
@@ -876,6 +1066,7 @@ class TestSmartAssistAPI(unittest.TestCase):
             "conversation_id": "CONV-123456789ABC",
             "intent": "app_control",
             "status": "active",
+            "access_token_hash": TEST_ACCESS_TOKEN_HASH,
             "known_facts": {
                 "affected_devices": "one",
             },
@@ -928,6 +1119,7 @@ class TestSmartAssistAPI(unittest.TestCase):
             intent="app_control",
             matched_channels=["app_control"],
         )
+        add_test_access_token(conversation)
 
         record_question_asked(conversation, "affected_devices")
 
@@ -992,6 +1184,7 @@ class TestSmartAssistAPI(unittest.TestCase):
             intent="app_control",
             matched_channels=["app_control"],
         )
+        add_test_access_token(conversation)
 
         record_question_asked(conversation, "affected_devices")
 
@@ -1035,6 +1228,129 @@ class TestSmartAssistAPI(unittest.TestCase):
 
         self.assertEqual(response.status_code, 503)
         mock_record_answer.assert_not_called()
+
+    def test_missing_token_rejected_for_all_protected_routes(self):
+        unauthenticated_client = TestClient(api.app)
+
+        conversation = {
+            "conversation_id": "CONV-123456789ABC",
+            "intent": "app_control",
+            "status": "active",
+            "access_token_hash": TEST_ACCESS_TOKEN_HASH,
+            "known_facts": {},
+        }
+
+        with patch.object(
+            api,
+            "load_conversation",
+            return_value=conversation,
+        ):
+            responses = [
+                unauthenticated_client.get(
+                    "/api/v1/conversations/CONV-123456789ABC"
+                ),
+                unauthenticated_client.post(
+                    "/api/v1/conversations/CONV-123456789ABC/answers",
+                    json={"answer": "one"},
+                ),
+                unauthenticated_client.post(
+                    "/api/v1/conversations/CONV-123456789ABC/complete",
+                    json={"resolution_status": "unresolved"},
+                ),
+            ]
+
+        for response in responses:
+            self.assertEqual(response.status_code, 401)
+
+    def test_invalid_token_rejected_for_all_protected_routes(self):
+        unauthenticated_client = TestClient(api.app)
+
+        conversation = {
+            "conversation_id": "CONV-123456789ABC",
+            "intent": "app_control",
+            "status": "active",
+            "access_token_hash": TEST_ACCESS_TOKEN_HASH,
+            "known_facts": {},
+        }
+
+        invalid_headers = {
+            "X-Conversation-Token": "incorrect-token",
+        }
+
+        with patch.object(
+            api,
+            "load_conversation",
+            return_value=conversation,
+        ):
+            responses = [
+                unauthenticated_client.get(
+                    "/api/v1/conversations/CONV-123456789ABC",
+                    headers=invalid_headers,
+                ),
+                unauthenticated_client.post(
+                    "/api/v1/conversations/CONV-123456789ABC/answers",
+                    json={"answer": "one"},
+                    headers=invalid_headers,
+                ),
+                unauthenticated_client.post(
+                    "/api/v1/conversations/CONV-123456789ABC/complete",
+                    json={"resolution_status": "unresolved"},
+                    headers=invalid_headers,
+                ),
+            ]
+
+        for response in responses:
+            self.assertEqual(response.status_code, 401)
+
+    def test_gemini_rate_limit_returns_429_after_ten_requests(self):
+        for _ in range(10):
+            response = client.post(
+                "/api/v1/conversations",
+                json={},
+            )
+            self.assertEqual(response.status_code, 422)
+
+        response = client.post(
+            "/api/v1/conversations",
+            json={},
+        )
+
+        self.assertEqual(response.status_code, 429)
+        self.assertIn("Retry-After", response.headers)
+
+    def test_conversation_rate_limit_returns_429_after_sixty_requests(self):
+        url = (
+            "/api/v1/conversations/"
+            "CONV-123456789ABC"
+        )
+
+        for _ in range(60):
+            response = client.get(url)
+            self.assertNotEqual(response.status_code, 429)
+
+        response = client.get(url)
+
+        self.assertEqual(response.status_code, 429)
+        self.assertIn("Retry-After", response.headers)
+
+    def test_health_endpoint_is_exempt_from_rate_limiting(self):
+        for _ in range(70):
+            response = client.get("/health")
+            self.assertEqual(response.status_code, 200)
+
+    def test_gemini_and_conversation_limits_are_independent(self):
+        for _ in range(10):
+            response = client.post(
+                "/api/v1/conversations",
+                json={},
+            )
+            self.assertEqual(response.status_code, 422)
+
+        response = client.get(
+            "/api/v1/conversations/CONV-123456789ABC"
+        )
+
+        self.assertNotEqual(response.status_code, 429)
 
 if __name__ == "__main__":
     unittest.main()
